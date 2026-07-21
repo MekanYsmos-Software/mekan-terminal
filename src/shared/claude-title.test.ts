@@ -14,12 +14,11 @@ describe('parseClaudeTitle', () => {
   it('rejects a shell-set title', () => {
     expect(parseClaudeTitle('~/projetos/foo')).toBeNull();
     expect(parseClaudeTitle('C:\\Projetos\\mekan-terminal')).toBeNull();
+    expect(parseClaudeTitle('claude · resume')).toBeNull();
   });
 
   it('rejects the generic placeholders', () => {
     expect(parseClaudeTitle('✳ Claude Code')).toBeNull();
-    expect(parseClaudeTitle('claude · resume')).toBeNull();
-    expect(parseClaudeTitle('2 awaiting input · claude agents')).toBeNull();
   });
 
   it('rejects an empty or glyph-only title', () => {
@@ -36,6 +35,15 @@ describe('parseContextUsage', () => {
 
   it('reads the m/k format', () => {
     expect(parseContextUsage('Opus | 1.2m/2m | 5h 12%')).toBe(60);
+  });
+
+  it('reads bare pair at string start/end', () => {
+    expect(parseContextUsage('18k/200k')).toBe(9);
+  });
+
+  it('rejects false positives in version strings and paths', () => {
+    expect(parseContextUsage('build v1.2k/3.4k done')).toBeNull();
+    expect(parseContextUsage('C:/2k/3k/file')).toBeNull();
   });
 
   it('returns null on unrelated text', () => {

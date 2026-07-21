@@ -2,12 +2,12 @@
 const TITLE_GLYPHS = ['✳', '⠂', '⠐'];
 
 /** Claude's own placeholders — present, but they identify nothing. */
-const GENERIC_TITLES = new Set(['claude code', 'claude · resume']);
+const GENERIC_TITLES = new Set(['claude code']);
 
 /**
  * Extracts the model-generated session title from an OSC 0 title.
- * Returns null when the title did not come from Claude Code, which is how a
- * shell prompt writing to the title is filtered out.
+ * Returns null when the title did not come from Claude Code (no glyph prefix)
+ * or when it is a generic placeholder like 'Claude Code'.
  */
 export function parseClaudeTitle(title: string): string | null {
   if (!title || !TITLE_GLYPHS.includes(title[0])) return null;
@@ -17,12 +17,11 @@ export function parseClaudeTitle(title: string): string | null {
 
   const lower = rest.toLowerCase();
   if (GENERIC_TITLES.has(lower)) return null;
-  if (lower.endsWith('claude agents')) return null;
 
   return rest;
 }
 
-const USAGE_RE = /(\d+(?:\.\d+)?)([km])\/(\d+(?:\.\d+)?)([km])/i;
+const USAGE_RE = /(?:^|\s)(\d+(?:\.\d+)?)([km])\/(\d+(?:\.\d+)?)([km])(?:\s|$)/i;
 
 function toTokens(value: string, unit: string): number {
   const n = parseFloat(value);
