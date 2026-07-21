@@ -5,6 +5,7 @@ import TerminalGrid from './components/TerminalGrid/TerminalGrid';
 import GitPanel from './components/GitPanel/GitPanel';
 import ServerTerminalPopup from './components/ServerTerminalPopup/ServerTerminalPopup';
 import { useGitStore } from './stores/git';
+import { useTerminalsStore } from './stores/terminals';
 
 export default function App() {
   const [serverPopupOpen, setServerPopupOpen] = useState(false);
@@ -24,7 +25,10 @@ export default function App() {
       setUpdateVersion(version);
       setUpdateReady(true);
     });
-    return () => { offMaximized(); offAvailable(); offDownloaded(); };
+    const unsubscribeSessions = window.mekan.claudeSessions.onUpdate((sessions) => {
+      useTerminalsStore.getState().applyClaudeSessions(sessions);
+    });
+    return () => { offMaximized(); offAvailable(); offDownloaded(); unsubscribeSessions(); };
   }, []);
 
   useEffect(() => {

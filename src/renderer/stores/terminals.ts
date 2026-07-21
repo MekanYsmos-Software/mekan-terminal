@@ -1,5 +1,6 @@
 import { create } from 'zustand';
-import type { TerminalInstance, ShellType, TerminalConfig } from '@shared/types';
+import type { TerminalInstance, ShellType, TerminalConfig, ClaudeSession } from '@shared/types';
+import { correlateSessions, type CorrelationTarget } from '@shared/claude-correlate';
 import { useProjectsStore } from './projects';
 import { destroyTerminal } from './terminal-monitor';
 
@@ -11,8 +12,22 @@ function saveLayout(projectId: string, terminals: TerminalInstance[]) {
     cwd: t.cwd,
     name: t.name,
     isServer: t.isServer,
+    nameSource: t.nameSource,
+    createdAt: t.createdAt,
   }));
   window.mekan.layout.save({ projectId, terminals: configs });
+}
+
+const AUTO_NAME_RE = /^(PS|WSL|CMD|Claude|Server) \d+$/;
+
+/**
+ * Layouts saved before this feature have no nameSource. A name matching the
+ * generated pattern is treated as auto; anything else is assumed to be the
+ * user's, so a real custom name is never overwritten by a session title.
+ */
+function inferNameSource(cfg: TerminalConfig): 'auto' | 'user' {
+  if (cfg.nameSource) return cfg.nameSource;
+  return AUTO_NAME_RE.test(cfg.name) ? 'auto' : 'user';
 }
 
 interface TerminalsState {
@@ -33,6 +48,8 @@ interface TerminalsState {
   setBusy(projectId: string, terminalId: string, busy: boolean): void;
   setWaiting(projectId: string, terminalId: string, waiting: boolean): void;
   setClaudeContext(projectId: string, terminalId: string, percent: number): void;
+  setClaudeTitle(projectId: string, terminalId: string, title: string): void;
+  applyClaudeSessions(sessions: ClaudeSession[]): void;
   clearNotification(projectId: string): void;
   getTerminals(projectId: string): TerminalInstance[];
   getServerTerminal(projectId: string): TerminalInstance | undefined;
@@ -96,6 +113,8 @@ export const useTerminalsStore = create<TerminalsState>((set, get) => ({
       shell,
       isServer,
       name,
+      nameSource: 'auto',
+      createdAt: Date.now(),
       busy: false,
       waiting: false,
     };
@@ -117,9 +136,18 @@ export const useTerminalsStore = create<TerminalsState>((set, get) => ({
       await get().spawnTerminal(projectId, cfg.cwd, cfg.shell);
       const terms = get().terminals[projectId] || [];
       const last = terms[terms.length - 1];
-      if (last && cfg.name) {
-        get().renameTerminal(projectId, last.id, cfg.name);
-      }
+      if (!last) continue;
+      const restored = (get().terminals[projectId] || []).map((t) =>
+        t.id === last.id
+          ? {
+              ...t,
+              name: cfg.name || t.name,
+              nameSource: inferNameSource(cfg),
+              createdAt: cfg.createdAt ?? 0,
+            }
+          : t,
+      );
+      set((s) => ({ terminals: { ...s.terminals, [projectId]: restored } }));
     }
   },
 
@@ -156,7 +184,7 @@ export const useTerminalsStore = create<TerminalsState>((set, get) => ({
 
   renameTerminal(projectId, terminalId, name) {
     const updated = (get().terminals[projectId] || []).map((t) =>
-      t.id === terminalId ? { ...t, name } : t
+      t.id === terminalId ? { ...t, name, nameSource: 'user' as const } : t
     );
     set((s) => ({
       terminals: { ...s.terminals, [projectId]: updated },
@@ -235,6 +263,51 @@ export const useTerminalsStore = create<TerminalsState>((set, get) => ({
         ),
       },
     }));
+  },
+
+  setClaudeTitle(projectId, terminalId, title) {
+    const current = get().terminals[projectId] || [];
+    if (!current.some((t) => t.id === terminalId && t.claudeTitle !== title)) return;
+    set((s) => ({
+      terminals: {
+        ...s.terminals,
+        [projectId]: current.map((t) =>
+          t.id === terminalId ? { ...t, claudeTitle: title } : t
+        ),
+      },
+    }));
+  },
+
+  applyClaudeSessions(sessions) {
+    const all = get().terminals;
+    const next: Record<string, TerminalInstance[]> = {};
+    let changed = false;
+
+    for (const [projectId, terminals] of Object.entries(all)) {
+      const matches = correlateSessions(sessions, terminals as CorrelationTarget[]);
+      const updated = terminals.map((t) => {
+        const session = matches[t.id];
+        const claudeStatus = session?.status;
+        const busy = claudeStatus === 'busy' || claudeStatus === 'shell';
+        const waiting = claudeStatus === 'waiting';
+        if (
+          t.claudeStatus === claudeStatus &&
+          t.claudeSessionId === session?.sessionId &&
+          (!claudeStatus || (t.busy === busy && t.waiting === waiting))
+        ) {
+          return t;
+        }
+        changed = true;
+        if (!claudeStatus) {
+          // No session: leave busy/waiting to the byte heuristic.
+          return { ...t, claudeStatus: undefined, claudeSessionId: undefined };
+        }
+        return { ...t, claudeStatus, claudeSessionId: session.sessionId, busy, waiting };
+      });
+      next[projectId] = updated;
+    }
+
+    if (changed) set({ terminals: next });
   },
 
   clearNotification(projectId) {

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { terminalDisplayName } from '@shared/types';
 import { useTerminal } from './useTerminal';
 import { useTerminalsStore } from '../../stores/terminals';
 import { useGitStore } from '../../stores/git';
@@ -201,7 +202,7 @@ export default function TerminalPane({ terminalId, projectId, cwd, hideHeader, i
             onClick={(e) => { e.stopPropagation(); startRename(); }}
             title="Click to rename"
           >
-            {terminal?.name ?? 'Terminal'}
+            {terminal ? terminalDisplayName(terminal) : 'Terminal'}
           </span>
         )}
         {terminalBranch && (
