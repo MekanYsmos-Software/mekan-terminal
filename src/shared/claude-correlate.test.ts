@@ -73,12 +73,60 @@ describe('correlateSessions', () => {
   });
 
   it('does not give the same session to two terminals', () => {
+    // NOTE: under the old array-position-wins rule this asserted
+    // matched.length === 1 (whichever terminal came first in the array).
+    // Under the new evidence-based rule, two terminals contesting the same
+    // session with no claudeTitle evidence on either side correlate to
+    // NEITHER terminal (see "correlates nothing when two terminals contest
+    // one session and neither has a claude title" below), so the correct,
+    // stronger assertion here is 0. The invariant this test guards for —
+    // a session is never assigned to two terminals — still holds.
     const terminals = [
       { id: 't1', cwd: 'C:\\Projetos\\mekan-terminal', createdAt: 1000 },
       { id: 't2', cwd: 'C:\\Projetos\\mekan-terminal', createdAt: 1000 },
     ];
     const result = correlateSessions([session()], terminals);
     const matched = [result.t1, result.t2].filter(Boolean);
-    expect(matched).toHaveLength(1);
+    expect(matched).toHaveLength(0);
+  });
+
+  it('correlates nothing when two terminals contest one session and neither has a claude title', () => {
+    const terminals = [
+      { id: 't1', cwd: 'C:\\Projetos\\mekan-terminal', createdAt: 1000 },
+      { id: 't2', cwd: 'C:\\Projetos\\mekan-terminal', createdAt: 1000 },
+    ];
+    const result = correlateSessions([session()], terminals);
+    expect(result.t1).toBeUndefined();
+    expect(result.t2).toBeUndefined();
+  });
+
+  it('gives a contested session to the one terminal with a claude title', () => {
+    const terminals = [
+      { id: 't1', cwd: 'C:\\Projetos\\mekan-terminal', createdAt: 1000 },
+      { id: 't2', cwd: 'C:\\Projetos\\mekan-terminal', createdAt: 1000, claudeTitle: 'Fix auth bug' },
+    ];
+    const result = correlateSessions([session()], terminals);
+    expect(result.t1).toBeUndefined();
+    expect(result.t2.sessionId).toBe('s1');
+  });
+
+  it('picks the terminal with a claude title regardless of array order', () => {
+    const terminals = [
+      { id: 't2', cwd: 'C:\\Projetos\\mekan-terminal', createdAt: 1000, claudeTitle: 'Fix auth bug' },
+      { id: 't1', cwd: 'C:\\Projetos\\mekan-terminal', createdAt: 1000 },
+    ];
+    const result = correlateSessions([session()], terminals);
+    expect(result.t1).toBeUndefined();
+    expect(result.t2.sessionId).toBe('s1');
+  });
+
+  it('correlates nothing when both contesting terminals have a claude title', () => {
+    const terminals = [
+      { id: 't1', cwd: 'C:\\Projetos\\mekan-terminal', createdAt: 1000, claudeTitle: 'Fix auth bug' },
+      { id: 't2', cwd: 'C:\\Projetos\\mekan-terminal', createdAt: 1000, claudeTitle: 'Add dark mode' },
+    ];
+    const result = correlateSessions([session()], terminals);
+    expect(result.t1).toBeUndefined();
+    expect(result.t2).toBeUndefined();
   });
 });
