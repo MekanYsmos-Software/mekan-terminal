@@ -58,7 +58,7 @@ export interface ToolUseEntry {
   output?: string;
 }
 
-export interface ClaudeSession {
+export interface ClaudeChatSession {
   sessionId: string;
   messages: ClaudeMessage[];
   createdAt: string;
@@ -209,8 +209,8 @@ export interface IpcApi {
     abort(terminalId: string): void;
     kill(terminalId: string): void;
     onEvent(terminalId: string, callback: (event: ClaudeStreamEvent) => void): () => void;
-    loadSession(projectId: string, terminalId: string): Promise<ClaudeSession | null>;
-    saveSession(projectId: string, terminalId: string, session: ClaudeSession): Promise<void>;
+    loadSession(projectId: string, terminalId: string): Promise<ClaudeChatSession | null>;
+    saveSession(projectId: string, terminalId: string, session: ClaudeChatSession): Promise<void>;
   };
   utils: {
     getPathForFile(file: File): string;
@@ -230,4 +230,17 @@ export interface IpcApi {
   claudeUsage: {
     fetch(): Promise<ClaudeUsageData | null>;
   };
+}
+
+export type ClaudeStatus = 'idle' | 'busy' | 'waiting' | 'shell';
+
+export interface ClaudeSession {
+  sessionId: string;
+  pid: number;
+  cwd: string;
+  status: ClaudeStatus;
+  kind: string;
+  startedAt: number;
+  /** Resolved from the transcript only when several sessions share a cwd. */
+  aiTitle: string | null;
 }
