@@ -1,13 +1,8 @@
 import type { ShellType } from '@shared/types';
+import { winToWslPath } from '@shared/path-normalize';
 
 export function toShellPath(winPath: string, shellType: ShellType): string {
-  let result = winPath;
-  if (shellType === 'wsl') {
-    const match = winPath.match(/^([A-Za-z]):[\\/](.*)$/);
-    if (match) {
-      result = `/mnt/${match[1].toLowerCase()}/${match[2].replace(/\\/g, '/')}`;
-    }
-  }
+  const result = shellType === 'wsl' ? winToWslPath(winPath) : winPath;
 
   if (shellType === 'cmd') {
     return `"${result}"`;
