@@ -30,9 +30,15 @@ export interface TerminalInstance {
   shell: ShellType;
   isServer: boolean;
   name: string;
+  /** 'user' means the name was typed by the user and is never overridden. */
+  nameSource: 'auto' | 'user';
+  createdAt: number;
   busy: boolean;
   waiting: boolean;
   claudeContext?: number;
+  claudeTitle?: string;
+  claudeStatus?: ClaudeStatus;
+  claudeSessionId?: string;
 }
 
 export interface TerminalConfig {
@@ -40,6 +46,14 @@ export interface TerminalConfig {
   cwd: string;
   name: string;
   isServer: boolean;
+  nameSource?: 'auto' | 'user';
+  createdAt?: number;
+}
+
+/** Tab label: a user-typed name always wins over Claude's session title. */
+export function terminalDisplayName(t: TerminalInstance): string {
+  if (t.nameSource === 'user') return t.name;
+  return t.claudeTitle ?? t.name;
 }
 
 export interface ClaudeMessage {
@@ -186,6 +200,9 @@ export interface IpcApi {
     worktreeRemove(projectPath: string, worktreePath: string, deleteLocal?: string, deleteRemote?: string): Promise<void>;
     getUser(projectPath: string): Promise<{ name: string; email: string }>;
     setUser(projectPath: string, name: string, email: string): Promise<void>;
+  };
+  claudeSessions: {
+    onUpdate(callback: (sessions: ClaudeSession[]) => void): () => void;
   };
   layout: {
     load(projectId: string): Promise<ProjectLayout | null>;

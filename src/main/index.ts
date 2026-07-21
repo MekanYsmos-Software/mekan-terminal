@@ -10,6 +10,7 @@ import * as filesIpc from './ipc/files';
 import * as claudeIpc from './ipc/claude';
 import * as claudeUsageIpc from './ipc/claude-usage';
 import * as clipboardIpc from './ipc/clipboard';
+import * as claudeSessionsIpc from './ipc/claude-sessions';
 import * as ptyManager from './pty-manager';
 import * as claudeManager from './claude-manager';
 
@@ -122,12 +123,17 @@ app.whenReady().then(() => {
   });
 
   createWindow();
+  if (mainWindow) claudeSessionsIpc.register(mainWindow);
   setupAutoUpdater();
 });
 
 app.on('before-quit', () => {
   ptyManager.killAll();
   claudeManager.killAll();
+});
+
+app.on('will-quit', () => {
+  claudeSessionsIpc.dispose();
 });
 
 app.on('window-all-closed', () => {

@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer, webUtils } from 'electron';
-import type { IpcApi, TerminalStatus, ProjectTask, DirEntry, ClaudeStreamEvent, ClaudeUsageData } from '@shared/types';
+import type { IpcApi, TerminalStatus, ProjectTask, DirEntry, ClaudeStreamEvent, ClaudeUsageData, ClaudeSession } from '@shared/types';
 
 const api: IpcApi = {
   project: {
@@ -43,6 +43,14 @@ const api: IpcApi = {
         callback(status, exitCode);
       ipcRenderer.on(channel, listener);
       return () => ipcRenderer.removeListener(channel, listener);
+    },
+  },
+  claudeSessions: {
+    onUpdate: (callback: (sessions: ClaudeSession[]) => void) => {
+      const listener = (_event: Electron.IpcRendererEvent, sessions: ClaudeSession[]) =>
+        callback(sessions);
+      ipcRenderer.on('claude-sessions:update', listener);
+      return () => ipcRenderer.removeListener('claude-sessions:update', listener);
     },
   },
   git: {
