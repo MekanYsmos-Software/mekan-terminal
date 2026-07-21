@@ -10,6 +10,8 @@ const WAITING_DELAY_MS = 2000;
 const DATA_WINDOW_MS = 500;
 const DATA_THRESHOLD = 200;
 const CURSOR_COLOR = '#6366f1';
+/** DECSET 1004 focus-in / focus-out, emitted by xterm, never typed. */
+const FOCUS_REPORTS = new Set(['\x1b[I', '\x1b[O']);
 const ANSI_RE = /\x1b\[[0-9;]*[a-zA-Z]|\x1b\][^\x07]*\x07|\x1b\][^\x1b]*\x1b\\/g;
 
 const XTERM_OPTIONS = {
@@ -120,8 +122,20 @@ export function getOrCreateTerminal(terminalId: string, projectId: string): Cach
   });
 
   term.onData((data) => {
-    state.lastUserInputTime = Date.now();
     window.mekan.terminal.write(terminalId, data);
+
+    // xterm replies to the app on its own — focus in/out reports (DECSET 1004,
+    // which Claude Code enables) arrive here whenever a pane is switched to.
+    // They are not the user doing anything.
+    if (FOCUS_REPORTS.has(data)) return;
+
+    state.lastUserInputTime = Date.now();
+
+    // A correlated Claude session is authoritative; typing must not clear a
+    // status the next scan would just restore.
+    const terminal = store().getTerminals(projectId).find((t) => t.id === terminalId);
+    if (terminal?.claudeStatus) return;
+
     clearBusy();
     if (state.waitingTimer) clearTimeout(state.waitingTimer);
     store().setWaiting(projectId, terminalId, false);
