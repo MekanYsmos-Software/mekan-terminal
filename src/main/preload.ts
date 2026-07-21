@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer, webUtils } from 'electron';
-import type { IpcApi, TerminalStatus, ProjectTask, DirEntry, ClaudeStreamEvent } from '@shared/types';
+import type { IpcApi, TerminalStatus, ProjectTask, DirEntry, ClaudeStreamEvent, ClaudeUsageData } from '@shared/types';
 
 const api: IpcApi = {
   project: {
@@ -103,6 +103,11 @@ const api: IpcApi = {
     maximize: () => ipcRenderer.send('window:maximize'),
     close: () => ipcRenderer.send('window:close'),
     flashIfBlurred: () => ipcRenderer.send('window:flash-if-blurred'),
+    onMaximizedChange: (callback: (maximized: boolean) => void) => {
+      const listener = (_event: Electron.IpcRendererEvent, maximized: boolean) => callback(maximized);
+      ipcRenderer.on('window:maximized-change', listener);
+      return () => ipcRenderer.removeListener('window:maximized-change', listener);
+    },
   },
   updater: {
     onUpdateAvailable: (callback: (version: string) => void) => {
@@ -116,6 +121,9 @@ const api: IpcApi = {
       return () => ipcRenderer.removeListener('updater:downloaded', listener);
     },
     install: () => ipcRenderer.send('updater:install'),
+  },
+  claudeUsage: {
+    fetch: (): Promise<ClaudeUsageData | null> => ipcRenderer.invoke('claude-usage:fetch'),
   },
 };
 

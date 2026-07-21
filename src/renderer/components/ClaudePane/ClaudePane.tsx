@@ -52,7 +52,7 @@ export default function ClaudePane({ terminalId, projectId, cwd }: Props) {
 
   function handleSend() {
     const trimmed = input.trim();
-    if (!trimmed || !session || session.streaming) return;
+    if (!trimmed || !session) return;
     addUserMessage(terminalId, trimmed);
     window.mekan.claude.send(terminalId, trimmed);
     setInput('');
@@ -143,7 +143,6 @@ export default function ClaudePane({ terminalId, projectId, cwd }: Props) {
             placeholder="Type a message..."
             rows={1}
             className="flex-1 bg-surface-2 text-sm text-zinc-200 placeholder-zinc-600 rounded-lg px-3 py-2 outline-none border border-border focus:border-accent/50 resize-none transition-colors"
-            disabled={session.streaming}
           />
           {session.streaming ? (
             <button

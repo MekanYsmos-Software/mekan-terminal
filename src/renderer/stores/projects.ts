@@ -1,8 +1,10 @@
 import { create } from 'zustand';
-import type { Project } from '@shared/types';
+import type { Project, ProjectGroup } from '@shared/types';
+import { DEFAULT_GROUP_ID } from '@shared/types';
 
 interface ProjectsState {
   projects: Project[];
+  groups: ProjectGroup[];
   activeProjectId: string | null;
   loading: boolean;
 
@@ -16,21 +18,34 @@ interface ProjectsState {
   setLogo(id: string): Promise<void>;
   clearLogo(id: string): Promise<void>;
   setActiveProject(id: string): void;
+  moveProjectToGroup(projectId: string, groupId: string): Promise<void>;
+
+  createGroup(name: string): Promise<void>;
+  removeGroup(id: string): Promise<void>;
+  renameGroup(id: string, name: string): Promise<void>;
+  reorderGroups(ids: string[]): Promise<void>;
+  toggleGroupCollapse(id: string): Promise<void>;
 }
 
 export const useProjectsStore = create<ProjectsState>((set, get) => ({
   projects: [],
+  groups: [],
   activeProjectId: null,
   loading: false,
 
   async load() {
     set({ loading: true });
-    const projects = await window.mekan.project.list();
-    const sorted = projects.sort((a, b) => a.order - b.order);
+    const [projects, groups] = await Promise.all([
+      window.mekan.project.list(),
+      window.mekan.group.list(),
+    ]);
+    const sortedProjects = projects.sort((a, b) => a.order - b.order);
+    const sortedGroups = groups.sort((a, b) => a.order - b.order);
     set({
-      projects: sorted,
+      projects: sortedProjects,
+      groups: sortedGroups,
       loading: false,
-      activeProjectId: get().activeProjectId ?? sorted[0]?.id ?? null,
+      activeProjectId: get().activeProjectId ?? sortedProjects[0]?.id ?? null,
     });
   },
 
@@ -64,13 +79,12 @@ export const useProjectsStore = create<ProjectsState>((set, get) => ({
 
   async reorderProjects(ids) {
     await window.mekan.project.reorder(ids);
+    const idSet = new Set(ids);
     set((s) => ({
-      projects: ids
-        .map((id, i) => {
-          const p = s.projects.find((proj) => proj.id === id);
-          return p ? { ...p, order: i } : null;
-        })
-        .filter(Boolean) as Project[],
+      projects: s.projects.map((p) => {
+        const idx = ids.indexOf(p.id);
+        return idx >= 0 ? { ...p, order: idx } : p;
+      }),
     }));
   },
 
@@ -106,5 +120,53 @@ export const useProjectsStore = create<ProjectsState>((set, get) => ({
 
   setActiveProject(id) {
     set({ activeProjectId: id });
+  },
+
+  async moveProjectToGroup(projectId, groupId) {
+    await window.mekan.project.moveToGroup(projectId, groupId);
+    set((s) => ({
+      projects: s.projects.map((p) => (p.id === projectId ? { ...p, groupId } : p)),
+    }));
+  },
+
+  async createGroup(name) {
+    const group = await window.mekan.group.create(name);
+    set((s) => ({ groups: [...s.groups, group] }));
+  },
+
+  async removeGroup(id) {
+    if (id === DEFAULT_GROUP_ID) return;
+    await window.mekan.group.remove(id);
+    set((s) => ({
+      groups: s.groups.filter((g) => g.id !== id),
+      projects: s.projects.map((p) => (p.groupId === id ? { ...p, groupId: DEFAULT_GROUP_ID } : p)),
+    }));
+  },
+
+  async renameGroup(id, name) {
+    if (id === DEFAULT_GROUP_ID) return;
+    await window.mekan.group.rename(id, name);
+    set((s) => ({
+      groups: s.groups.map((g) => (g.id === id ? { ...g, name } : g)),
+    }));
+  },
+
+  async reorderGroups(ids) {
+    await window.mekan.group.reorder(ids);
+    set((s) => ({
+      groups: ids
+        .map((id, i) => {
+          const g = s.groups.find((gr) => gr.id === id);
+          return g ? { ...g, order: i } : null;
+        })
+        .filter(Boolean) as ProjectGroup[],
+    }));
+  },
+
+  async toggleGroupCollapse(id) {
+    await window.mekan.group.toggleCollapse(id);
+    set((s) => ({
+      groups: s.groups.map((g) => (g.id === id ? { ...g, collapsed: !g.collapsed } : g)),
+    }));
   },
 }));

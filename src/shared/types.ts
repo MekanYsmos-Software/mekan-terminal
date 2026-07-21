@@ -32,6 +32,7 @@ export interface TerminalInstance {
   name: string;
   busy: boolean;
   waiting: boolean;
+  claudeContext?: number;
 }
 
 export interface TerminalConfig {
@@ -124,6 +125,19 @@ export interface DirEntry {
   type: 'file' | 'directory';
 }
 
+export interface ClaudeUsageData {
+  fiveHour: { utilization: number; resetsAt: string | null };
+  sevenDay: { utilization: number; resetsAt: string | null };
+  extraUsage: {
+    enabled: boolean;
+    usedCredits: number | null;
+    monthlyLimit: number | null;
+    utilization: number;
+  };
+  model: string | null;
+  fetchedAt: number;
+}
+
 export type PasteResult =
   | { kind: 'text'; text: string }
   | { kind: 'image'; text: string }
@@ -206,10 +220,14 @@ export interface IpcApi {
     maximize(): void;
     close(): void;
     flashIfBlurred(): void;
+    onMaximizedChange(callback: (maximized: boolean) => void): () => void;
   };
   updater: {
     onUpdateAvailable(callback: (version: string) => void): () => void;
     onUpdateDownloaded(callback: (version: string) => void): () => void;
     install(): void;
+  };
+  claudeUsage: {
+    fetch(): Promise<ClaudeUsageData | null>;
   };
 }

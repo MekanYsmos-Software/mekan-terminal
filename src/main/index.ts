@@ -8,6 +8,7 @@ import * as terminalIpc from './ipc/terminal';
 import * as gitIpc from './ipc/git';
 import * as filesIpc from './ipc/files';
 import * as claudeIpc from './ipc/claude';
+import * as claudeUsageIpc from './ipc/claude-usage';
 import * as clipboardIpc from './ipc/clipboard';
 import * as ptyManager from './pty-manager';
 import * as claudeManager from './claude-manager';
@@ -46,6 +47,12 @@ function createWindow() {
     mainWindow.loadFile(path.join(__dirname, '../renderer/index.html'));
   }
 
+  mainWindow.on('maximize', () => {
+    mainWindow?.webContents.send('window:maximized-change', true);
+  });
+  mainWindow.on('unmaximize', () => {
+    mainWindow?.webContents.send('window:maximized-change', false);
+  });
   mainWindow.on('closed', () => {
     mainWindow = null;
   });
@@ -95,6 +102,7 @@ app.whenReady().then(() => {
   gitIpc.register();
   filesIpc.register();
   claudeIpc.register();
+  claudeUsageIpc.register();
   clipboardIpc.register();
 
   ipcMain.handle('shell:open-external', (_event, url: string) => {

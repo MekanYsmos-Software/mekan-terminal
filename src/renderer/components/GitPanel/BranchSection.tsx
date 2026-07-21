@@ -18,7 +18,7 @@ export default function BranchSection() {
     <div>
       <SectionHeader section="branches" icon={icon} label="Branches" count={branches.length} />
       {!collapsed && (
-        <div className="p-2 space-y-0.5 max-h-48 overflow-y-auto">
+        <div className="p-2 space-y-0.5">
           {branches.length === 0 && <div className="text-xxs text-zinc-700 px-2 py-2">No git repository</div>}
           {branches.map((b) => (
             <div

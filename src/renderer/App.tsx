@@ -9,12 +9,14 @@ import { useGitStore } from './stores/git';
 export default function App() {
   const [serverPopupOpen, setServerPopupOpen] = useState(false);
   const [leftOpen, setLeftOpen] = useState(true);
+  const [maximized, setMaximized] = useState(false);
   const [updateVersion, setUpdateVersion] = useState<string | null>(null);
   const [updateReady, setUpdateReady] = useState(false);
   const setPanel = useGitStore((s) => s.setPanel);
   const panelOpen = useGitStore((s) => s.panelOpen);
 
   useEffect(() => {
+    const offMaximized = window.mekan.window.onMaximizedChange(setMaximized);
     const offAvailable = window.mekan.updater.onUpdateAvailable((version) => {
       setUpdateVersion(version);
     });
@@ -22,7 +24,17 @@ export default function App() {
       setUpdateVersion(version);
       setUpdateReady(true);
     });
-    return () => { offAvailable(); offDownloaded(); };
+    return () => { offMaximized(); offAvailable(); offDownloaded(); };
+  }, []);
+
+  useEffect(() => {
+    function preventDefaultDrag(e: DragEvent) { e.preventDefault(); }
+    document.addEventListener('dragover', preventDefaultDrag);
+    document.addEventListener('drop', preventDefaultDrag);
+    return () => {
+      document.removeEventListener('dragover', preventDefaultDrag);
+      document.removeEventListener('drop', preventDefaultDrag);
+    };
   }, []);
 
   useEffect(() => {
@@ -46,7 +58,7 @@ export default function App() {
   return (
     <div className="flex flex-col h-screen w-screen bg-surface-0 text-zinc-200 overflow-hidden">
       {/* Title bar */}
-      <div className="titlebar-drag h-10 bg-gradient-header border-b border-border flex items-center justify-between pl-4 flex-shrink-0" onContextMenu={(e) => e.preventDefault()}>
+      <div className={`titlebar-drag h-10 bg-gradient-header border-b border-border flex items-center justify-between pl-4 flex-shrink-0 ${maximized ? 'pt-2' : ''}`} onContextMenu={(e) => e.preventDefault()}>
         <div className="flex items-center gap-2">
           <img src={appIcon} alt="Mekan" className="w-5 h-5 rounded" />
           <span className="text-xs font-semibold text-zinc-500 tracking-wide uppercase">Mekan Terminal</span>
@@ -87,15 +99,15 @@ export default function App() {
         <div className="flex items-center justify-center gap-3 px-4 py-1.5 bg-accent/15 border-b border-accent/30 flex-shrink-0">
           <span className="text-xs text-zinc-300">
             {updateReady
-              ? `Version ${updateVersion} ready to install`
-              : `Downloading version ${updateVersion}...`}
+              ? `Mekan Terminal ${updateVersion} is ready to install`
+              : `Downloading Mekan Terminal ${updateVersion}…`}
           </span>
           {updateReady ? (
             <button
               onClick={() => window.mekan.updater.install()}
               className="px-3 py-0.5 text-xs font-medium rounded bg-accent hover:bg-accent/80 text-white transition-colors"
             >
-              Restart and update
+              Restart &amp; Update
             </button>
           ) : (
             <div className="w-3 h-3 border-2 border-accent/40 border-t-accent rounded-full animate-spin" />
@@ -140,7 +152,7 @@ export default function App() {
         >
           {panelOpen ? (
             <div className="w-[280px] h-full">
-              <GitPanel onCollapse={toggleRight} />
+              <GitPanel onCollapse={toggleRight} onOpenServer={() => setServerPopupOpen(true)} />
             </div>
           ) : (
             <div

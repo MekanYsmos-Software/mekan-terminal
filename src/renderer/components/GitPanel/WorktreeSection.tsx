@@ -8,9 +8,10 @@ import type { Project } from '@shared/types';
 
 interface Props {
   project: Project;
+  onOpenServer(): void;
 }
 
-export default function WorktreeSection({ project }: Props) {
+export default function WorktreeSection({ project, onOpenServer }: Props) {
   const projectPath = project.path;
   const worktrees = useGitStore((s) => s.worktrees);
   const branches = useGitStore((s) => s.branches);
@@ -25,6 +26,12 @@ export default function WorktreeSection({ project }: Props) {
   const [showSettings, setShowSettings] = useState(false);
   const [basePath, setBasePath] = useState(project.worktreeBasePath || '');
   const [confirmRemove, setConfirmRemove] = useState<{ path: string; branch: string } | null>(null);
+  const [deleteLocal, setDeleteLocal] = useState(false);
+  const [deleteRemote, setDeleteRemote] = useState(false);
+  const [removing, setRemoving] = useState(false);
+  const [removeError, setRemoveError] = useState<string | null>(null);
+  const [creating, setCreating] = useState(false);
+  const [createError, setCreateError] = useState<string | null>(null);
   const [showBranchPicker, setShowBranchPicker] = useState(false);
   const [branchFilter, setBranchFilter] = useState('');
   const branchPickerRef = useRef<HTMLDivElement>(null);
@@ -75,15 +82,23 @@ export default function WorktreeSection({ project }: Props) {
   }
 
   async function handleCreate() {
-    if (!branch.trim()) return;
+    if (!branch.trim() || creating) return;
     const folder = folderName.trim() || branch.trim();
     const wtPath = `${effectiveBase}\\${folder}`;
-    await addWorktree(projectPath, wtPath, branch.trim(), createNew);
-    setBranch('');
-    setFolderName('');
-    setCreateNew(false);
-    setShowCreate(false);
-    setBranchFilter('');
+    setCreating(true);
+    setCreateError(null);
+    try {
+      await addWorktree(projectPath, wtPath, branch.trim(), createNew);
+      setBranch('');
+      setFolderName('');
+      setCreateNew(false);
+      setShowCreate(false);
+      setBranchFilter('');
+    } catch (e) {
+      setCreateError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setCreating(false);
+    }
   }
 
   function handleSaveBasePath() {
@@ -104,6 +119,7 @@ export default function WorktreeSection({ project }: Props) {
         window.mekan.terminal.write(id, project.serverCommand + '\r');
       }, 500);
     }
+    onOpenServer();
   }
 
   function handleStopServer(wtPath: string) {
@@ -242,16 +258,26 @@ export default function WorktreeSection({ project }: Props) {
                 <input type="checkbox" checked={createNew} onChange={(e) => setCreateNew(e.target.checked)} className="rounded accent-accent" />
                 Create new branch
               </label>
+              {createError && (
+                <div className="text-xxs text-red-400 bg-red-500/10 border border-red-500/30 rounded-md px-2.5 py-1.5 break-words">
+                  {createError}
+                </div>
+              )}
               <button
                 onClick={handleCreate}
-                disabled={!branch.trim()}
+                disabled={!branch.trim() || creating}
                 className={`w-full text-xs py-1.5 rounded-md transition-all duration-200 font-medium ${
-                  branch.trim()
+                  branch.trim() && !creating
                     ? 'bg-accent hover:bg-accent-hover text-white hover:shadow-glow-sm'
                     : 'bg-surface-3 text-zinc-600 cursor-not-allowed'
                 }`}
               >
-                Create Worktree
+                {creating ? (
+                  <span className="flex items-center justify-center gap-1.5">
+                    <svg className="animate-spin h-3 w-3" viewBox="0 0 24 24"><circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" fill="none"/><path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"/></svg>
+                    Creating…
+                  </span>
+                ) : 'Create Worktree'}
               </button>
             </div>
           )}
@@ -288,7 +314,7 @@ export default function WorktreeSection({ project }: Props) {
                     )}
                     {!wt.isMain && (
                       <button
-                        onClick={() => setConfirmRemove({ path: wt.path, branch: wt.branch || 'detached' })}
+                        onClick={() => { setConfirmRemove({ path: wt.path, branch: wt.branch || 'detached' }); setDeleteLocal(false); setDeleteRemote(false); setRemoveError(null); }}
                         className="w-5 h-5 flex items-center justify-center rounded text-zinc-700 hover:text-red-400 hover:bg-red-500/10 opacity-0 group-hover:opacity-100 transition-all"
                         title="Remove worktree"
                       >
@@ -309,24 +335,70 @@ export default function WorktreeSection({ project }: Props) {
             <div className="text-xs text-zinc-500 mb-2">
               Are you sure you want to remove this worktree?
             </div>
-            <div className="text-xs text-zinc-300 bg-surface-3 rounded-lg px-3 py-2 mb-4 truncate font-mono border border-border">
+            <div className="text-xs text-zinc-300 bg-surface-3 rounded-lg px-3 py-2 mb-3 truncate font-mono border border-border">
               {confirmRemove.branch} — {confirmRemove.path}
             </div>
+            {confirmRemove.branch !== 'detached' && (
+              <div className="space-y-2 mb-4">
+                <label className="flex items-center gap-2 cursor-pointer group/cb">
+                  <input
+                    type="checkbox"
+                    checked={deleteLocal}
+                    onChange={(e) => setDeleteLocal(e.target.checked)}
+                    className="accent-red-500 w-3.5 h-3.5 rounded cursor-pointer"
+                  />
+                  <span className="text-xs text-zinc-400 group-hover/cb:text-zinc-300 transition-colors">
+                    Delete local branch
+                  </span>
+                </label>
+                <label className="flex items-center gap-2 cursor-pointer group/cb">
+                  <input
+                    type="checkbox"
+                    checked={deleteRemote}
+                    onChange={(e) => setDeleteRemote(e.target.checked)}
+                    className="accent-red-500 w-3.5 h-3.5 rounded cursor-pointer"
+                  />
+                  <span className="text-xs text-zinc-400 group-hover/cb:text-zinc-300 transition-colors">
+                    Delete remote branch
+                  </span>
+                </label>
+              </div>
+            )}
+            {removeError && (
+              <div className="text-xs text-red-400 bg-red-500/10 border border-red-500/30 rounded-lg px-3 py-2 mb-3 break-words">
+                {removeError}
+              </div>
+            )}
             <div className="flex justify-end gap-2">
               <button
-                onClick={() => setConfirmRemove(null)}
-                className="text-xs text-zinc-400 hover:text-white px-3 py-1.5 rounded-md bg-surface-3 hover:bg-surface-4 transition-all"
+                disabled={removing}
+                onClick={() => { setConfirmRemove(null); setRemoveError(null); }}
+                className="text-xs text-zinc-400 hover:text-white px-3 py-1.5 rounded-md bg-surface-3 hover:bg-surface-4 transition-all disabled:opacity-50 disabled:cursor-not-allowed"
               >
                 Cancel
               </button>
               <button
+                disabled={removing}
                 onClick={async () => {
-                  await removeWorktree(projectPath, confirmRemove.path);
-                  setConfirmRemove(null);
+                  setRemoving(true);
+                  setRemoveError(null);
+                  try {
+                    await removeWorktree(projectPath, confirmRemove.path, deleteLocal ? confirmRemove.branch : undefined, deleteRemote ? confirmRemove.branch : undefined);
+                    setConfirmRemove(null);
+                  } catch (e) {
+                    setRemoveError(e instanceof Error ? e.message : String(e));
+                  } finally {
+                    setRemoving(false);
+                  }
                 }}
-                className="text-xs text-white px-3 py-1.5 rounded-md bg-red-600 hover:bg-red-500 transition-all shadow-[0_0_10px_rgba(239,68,68,0.2)]"
+                className="text-xs text-white px-3 py-1.5 rounded-md bg-red-600 hover:bg-red-500 transition-all shadow-[0_0_10px_rgba(239,68,68,0.2)] disabled:opacity-50 disabled:cursor-not-allowed"
               >
-                Remove
+                {removing ? (
+                  <span className="flex items-center gap-1.5">
+                    <svg className="animate-spin h-3 w-3" viewBox="0 0 24 24"><circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" fill="none"/><path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"/></svg>
+                    Removing…
+                  </span>
+                ) : 'Remove'}
               </button>
             </div>
           </div>

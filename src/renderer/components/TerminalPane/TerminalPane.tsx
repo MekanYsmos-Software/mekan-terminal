@@ -186,7 +186,7 @@ export default function TerminalPane({ terminalId, projectId, cwd, hideHeader, i
         {editing ? (
           <input
             ref={inputRef}
-            className="text-xxs bg-surface-3 text-white px-1.5 py-0.5 rounded-md outline-none border border-accent/50 focus:border-accent flex-1 min-w-0 transition-all"
+            className="text-xs bg-surface-3 text-white px-1.5 py-0.5 rounded-md outline-none border border-accent/50 focus:border-accent flex-1 min-w-0 transition-all"
             value={editName}
             onChange={(e) => setEditName(e.target.value)}
             onBlur={commitRename}
@@ -197,7 +197,7 @@ export default function TerminalPane({ terminalId, projectId, cwd, hideHeader, i
           />
         ) : (
           <span
-            className="text-xxs text-zinc-500 font-medium truncate cursor-pointer hover:text-zinc-300 transition-colors"
+            className="text-xs text-zinc-500 font-medium truncate cursor-pointer hover:text-zinc-300 transition-colors"
             onClick={(e) => { e.stopPropagation(); startRename(); }}
             title="Click to rename"
           >
@@ -211,17 +211,18 @@ export default function TerminalPane({ terminalId, projectId, cwd, hideHeader, i
               <circle cx="8" cy="13" r="2" stroke="currentColor" strokeWidth="1.5"/>
               <path d="M8 5v6" stroke="currentColor" strokeWidth="1.5"/>
             </svg>
-            <span className="text-xxs text-accent/70 font-medium">{terminalBranch}</span>
+            <span className="text-xs text-accent/70 font-medium">{terminalBranch}</span>
             {!isNonMainWorktree && isDirty && <span className="w-1 h-1 rounded-full bg-amber-500" />}
           </span>
         )}
         {showWorktreeInfo && (
-          <span className="text-xxs text-zinc-700 bg-surface-3 px-1.5 py-0.5 rounded font-mono flex-shrink-0" title={cwd}>WT</span>
+          <span className="text-xs text-zinc-700 bg-surface-3 px-1.5 py-0.5 rounded font-mono flex-shrink-0" title={cwd}>WT</span>
         )}
         <div className="flex-1 min-w-0" />
         {hovered && !editing && status === 'running' && terminal?.shell !== 'claude' && (
           <div className="flex items-center gap-1 animate-fade-in mr-1">
             {[
+              { label: '/ship', cmd: '/ship', title: '/ship (review, commit, push, PR)' },
               { label: 'clear', cmd: '/clear', title: '/clear (Claude Code)' },
               { label: 'compact', cmd: '/compact', title: '/compact (Claude Code)' },
               { label: 'claude', cmd: 'claude' },
@@ -230,7 +231,7 @@ export default function TerminalPane({ terminalId, projectId, cwd, hideHeader, i
               <button
                 key={shortcut.label}
                 onClick={() => sendCommand(shortcut.cmd)}
-                className="text-xxs px-1.5 py-0.5 rounded bg-surface-3 text-zinc-500 hover:text-white hover:bg-accent/20 transition-all font-medium"
+                className="text-xs px-1.5 py-0.5 rounded bg-surface-3 text-zinc-500 hover:text-white hover:bg-accent/20 transition-all font-medium"
                 title={shortcut.title ?? shortcut.cmd}
               >
                 {shortcut.label}
@@ -283,7 +284,7 @@ export default function TerminalPane({ terminalId, projectId, cwd, hideHeader, i
           </svg>
           <input
             ref={searchInputRef}
-            className="text-xxs bg-surface-3 text-white px-2 py-1 rounded-md outline-none border border-border focus:border-accent/50 flex-1 min-w-0 transition-all"
+            className="text-xs bg-surface-3 text-white px-2 py-1 rounded-md outline-none border border-border focus:border-accent/50 flex-1 min-w-0 transition-all"
             placeholder="Search in terminal..."
             value={searchQuery}
             onChange={(e) => {

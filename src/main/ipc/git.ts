@@ -117,9 +117,15 @@ export function register() {
     }
   );
 
-  ipcMain.handle('git:worktree-remove', async (_event, projectPath: string, wtPath: string) => {
+  ipcMain.handle('git:worktree-remove', async (_event, projectPath: string, wtPath: string, deleteLocal?: string, deleteRemote?: string) => {
     const git = simpleGit(projectPath);
-    await git.raw(['worktree', 'remove', wtPath]);
+    await git.raw(['worktree', 'remove', '--force', wtPath]);
+    if (deleteLocal) {
+      await git.raw(['branch', '-D', deleteLocal]);
+    }
+    if (deleteRemote) {
+      await git.raw(['push', 'origin', '--delete', deleteRemote]);
+    }
   });
 
   ipcMain.handle('git:get-user', async (_event, projectPath: string): Promise<{ name: string; email: string }> => {

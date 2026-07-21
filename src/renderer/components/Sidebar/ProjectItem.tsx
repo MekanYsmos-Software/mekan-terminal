@@ -1,6 +1,6 @@
-import { useState, useRef, useEffect } from 'react';
+import { useState, useRef, useEffect, useLayoutEffect } from 'react';
 import { createPortal } from 'react-dom';
-import type { Project, ProjectTask } from '@shared/types';
+import type { Project, ProjectGroup, ProjectTask } from '@shared/types';
 import { useTerminalsStore } from '../../stores/terminals';
 import { useProjectsStore } from '../../stores/projects';
 import { useTasksStore } from '../../stores/tasks';
@@ -12,14 +12,16 @@ interface Props {
   project: Project;
   active: boolean;
   notified: boolean;
+  groups: ProjectGroup[];
   onClick(): void;
   onRename(name: string): void;
   onRemove(): void;
   onToggleServer(): void;
   serverPopupOpen: boolean;
+  onMoveToGroup(groupId: string): void;
 }
 
-export default function ProjectItem({ project, active, notified, onClick, onRename, onRemove, onToggleServer, serverPopupOpen }: Props) {
+export default function ProjectItem({ project, active, notified, groups, onClick, onRename, onRemove, onToggleServer, serverPopupOpen, onMoveToGroup }: Props) {
   const [showMenu, setShowMenu] = useState(false);
   const [menuPos, setMenuPos] = useState({ x: 0, y: 0 });
   const [editing, setEditing] = useState(false);
@@ -78,6 +80,24 @@ export default function ProjectItem({ project, active, notified, onClick, onRena
     if (showMenu) document.addEventListener('mousedown', handleClickOutside);
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, [showMenu]);
+
+  // Clamp the context menu to the viewport so it never opens off-screen.
+  useLayoutEffect(() => {
+    if (!showMenu || !menuRef.current) return;
+    const rect = menuRef.current.getBoundingClientRect();
+    const margin = 8;
+    let x = menuPos.x;
+    let y = menuPos.y;
+    // Flip the menu so it grows upward/leftward from the cursor when it would
+    // otherwise overflow the bottom/right edge.
+    if (x + rect.width > window.innerWidth - margin) {
+      x = Math.max(margin, menuPos.x - rect.width);
+    }
+    if (y + rect.height > window.innerHeight - margin) {
+      y = Math.max(margin, menuPos.y - rect.height);
+    }
+    if (x !== menuPos.x || y !== menuPos.y) setMenuPos({ x, y });
+  }, [showMenu, menuPos.x, menuPos.y]);
 
   const initial = project.name.charAt(0).toUpperCase();
 
@@ -230,7 +250,7 @@ export default function ProjectItem({ project, active, notified, onClick, onRena
           <div className="text-xxs text-zinc-600 truncate mt-0.5">{project.path}</div>
         )}
       </div>
-      <div className="flex flex-col items-end gap-0.5 flex-shrink-0 mt-1">
+      <div className="flex flex-row items-center gap-2 flex-shrink-0 mt-1">
         {busyCount > 0 && (
           <span className="flex items-center gap-1" title={`${busyCount} busy`}>
             <span className="text-xxs font-mono text-amber-500">{busyCount}</span>
@@ -266,6 +286,7 @@ export default function ProjectItem({ project, active, notified, onClick, onRena
               className="flex items-center gap-1 text-xxs px-2 py-0.5 rounded-md font-medium transition-all duration-200 bg-surface-3 text-zinc-500 hover:text-white hover:bg-surface-4"
               onClick={(e) => {
                 e.stopPropagation();
+                onClick();
                 handleServerClick();
               }}
               title="Start server"
@@ -280,6 +301,7 @@ export default function ProjectItem({ project, active, notified, onClick, onRena
                 className="flex items-center gap-1 text-xxs px-2 py-0.5 rounded-md font-medium transition-all duration-200 bg-green-500/15 text-green-400 hover:bg-green-500/25 shadow-[0_0_8px_rgba(34,197,94,0.1)]"
                 onClick={(e) => {
                   e.stopPropagation();
+                  onClick();
                   onToggleServer();
                 }}
                 title="View server terminal"
@@ -362,6 +384,28 @@ export default function ProjectItem({ project, active, notified, onClick, onRena
           >
             Git User
           </button>
+          {groups.length > 1 && (
+            <>
+              <div className="border-t border-border my-1.5 mx-2" />
+              <div className="px-3 py-1 text-xxs text-zinc-600 uppercase tracking-wider">Move to group</div>
+              {groups
+                .filter((g) => g.id !== project.groupId)
+                .sort((a, b) => a.order - b.order)
+                .map((g) => (
+                  <button
+                    key={g.id}
+                    className="block w-full text-left px-3 py-1.5 text-xs text-zinc-300 hover:bg-surface-3 hover:text-white transition-colors whitespace-nowrap pl-5"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setShowMenu(false);
+                      onMoveToGroup(g.id);
+                    }}
+                  >
+                    {g.name}
+                  </button>
+                ))}
+            </>
+          )}
           <div className="border-t border-border my-1.5 mx-2" />
           <button
             className="block w-full text-left px-3 py-1.5 text-xs text-red-400/80 hover:bg-red-500/10 hover:text-red-400 transition-colors whitespace-nowrap"

@@ -13,18 +13,15 @@ const SHELL_LABELS: Record<ShellType, string> = {
   pwsh: 'PowerShell',
   cmd: 'CMD',
   wsl: 'WSL',
+  claude: 'Claude Code',
 };
 
 const EMPTY_TERMINALS: TerminalInstance[] = [];
 const EMPTY_TASKS: import('@shared/types').ProjectTask[] = [];
 
-function getGridStyle(count: number): React.CSSProperties {
-  if (count <= 1) return { gridTemplateColumns: '1fr', gridTemplateRows: '1fr' };
-  if (count === 2) return { gridTemplateColumns: '1fr 1fr', gridTemplateRows: '1fr' };
-  if (count === 3) return { gridTemplateColumns: '1fr 1fr 1fr', gridTemplateRows: '1fr' };
-  if (count === 4) return { gridTemplateColumns: '1fr 1fr', gridTemplateRows: '1fr 1fr' };
-  if (count === 5) return { gridTemplateColumns: '1fr 1fr 1fr', gridTemplateRows: '1fr 1fr' };
-  return { gridTemplateColumns: '1fr 1fr 1fr', gridTemplateRows: '1fr 1fr' };
+function splitRows(count: number): [number, number] {
+  if (count <= 2) return [count, 0];
+  return [Math.ceil(count / 2), Math.floor(count / 2)];
 }
 
 export default function TerminalGrid() {
@@ -37,6 +34,7 @@ export default function TerminalGrid() {
   const availableShells = useTerminalsStore((s) => s.availableShells);
   const loadShells = useTerminalsStore((s) => s.loadShells);
   const worktrees = useGitStore((s) => s.worktrees);
+  const refreshWorktrees = useGitStore((s) => s.refreshWorktrees);
   const terminals = useMemo(() => allProjectTerminals.filter((t) => !t.isServer), [allProjectTerminals]);
 
   const [showNewMenu, setShowNewMenu] = useState(false);
@@ -68,6 +66,10 @@ export default function TerminalGrid() {
   useEffect(() => {
     if (activeProjectId) loadTasks(activeProjectId);
   }, [activeProjectId, loadTasks]);
+
+  useEffect(() => {
+    if (activeProjectPath) refreshWorktrees(activeProjectPath);
+  }, [activeProjectPath, refreshWorktrees]);
 
   useEffect(() => {
     if (!activeProjectId || !activeProjectPath || restoringRef.current === activeProjectId) return;
@@ -221,21 +223,32 @@ export default function TerminalGrid() {
           </div>
         </div>
       ) : (
-        <div
-          className="flex-1 min-h-0 min-w-0 grid gap-[1px] bg-border"
-          style={getGridStyle(terminals.length)}
-        >
-          {terminals.map((t, i) => (
-            <div key={t.id} className="bg-surface-0 min-h-0 min-w-0">
-              <TerminalPane
-                terminalId={t.id}
-                projectId={activeProjectId}
-                cwd={t.cwd}
-                index={i}
-                totalCount={terminals.length}
-              />
-            </div>
-          ))}
+        <div className="flex-1 min-h-0 min-w-0 flex flex-col gap-[1px] bg-border">
+          {(() => {
+            const [topCount, bottomCount] = splitRows(terminals.length);
+            const topRow = terminals.slice(0, topCount);
+            const bottomRow = terminals.slice(topCount, topCount + bottomCount);
+            return (
+              <>
+                <div className="flex-1 min-h-0 flex gap-[1px]">
+                  {topRow.map((t, i) => (
+                    <div key={t.id} className="flex-1 bg-surface-0 min-h-0 min-w-0">
+                      <TerminalPane terminalId={t.id} projectId={activeProjectId} cwd={t.cwd} index={i} totalCount={terminals.length} />
+                    </div>
+                  ))}
+                </div>
+                {bottomRow.length > 0 && (
+                  <div className="flex-1 min-h-0 flex gap-[1px]">
+                    {bottomRow.map((t, i) => (
+                      <div key={t.id} className="flex-1 bg-surface-0 min-h-0 min-w-0">
+                        <TerminalPane terminalId={t.id} projectId={activeProjectId} cwd={t.cwd} index={topCount + i} totalCount={terminals.length} />
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </>
+            );
+          })()}
         </div>
       )}
     </div>

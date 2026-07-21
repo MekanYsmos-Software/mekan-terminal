@@ -1,6 +1,11 @@
 npmRebuild: false
 appId: com.mekan.terminal
 productName: Mekan Terminal
+copyright: Copyright © 2026 MekanYsmos Software
+extraMetadata:
+  description: Mekan Terminal
+  author:
+    name: MekanYsmos Software
 directories:
   output: release
   buildResources: resources

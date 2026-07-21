@@ -32,6 +32,7 @@ interface TerminalsState {
   updateStatus(projectId: string, terminalId: string, status: TerminalInstance['status'], exitCode: number | null): void;
   setBusy(projectId: string, terminalId: string, busy: boolean): void;
   setWaiting(projectId: string, terminalId: string, waiting: boolean): void;
+  setClaudeContext(projectId: string, terminalId: string, percent: number): void;
   clearNotification(projectId: string): void;
   getTerminals(projectId: string): TerminalInstance[];
   getServerTerminal(projectId: string): TerminalInstance | undefined;
@@ -46,7 +47,8 @@ export const useTerminalsStore = create<TerminalsState>((set, get) => ({
 
   async loadShells() {
     const shells = await window.mekan.terminal.getAvailableShells();
-    set({ availableShells: shells });
+    // Only offer PowerShell and WSL in the terminal picker.
+    set({ availableShells: shells.filter((s) => s === 'pwsh' || s === 'wsl') });
   },
 
   async loadSavedCounts(projectIds) {
@@ -216,6 +218,20 @@ export const useTerminalsStore = create<TerminalsState>((set, get) => ({
         ...s.terminals,
         [projectId]: (s.terminals[projectId] || []).map((t) =>
           t.id === terminalId ? { ...t, waiting } : t
+        ),
+      },
+    }));
+  },
+
+  setClaudeContext(projectId, terminalId, percent) {
+    const terminals = get().terminals[projectId] || [];
+    const terminal = terminals.find((t) => t.id === terminalId);
+    if (!terminal || terminal.claudeContext === percent) return;
+    set((s) => ({
+      terminals: {
+        ...s.terminals,
+        [projectId]: (s.terminals[projectId] || []).map((t) =>
+          t.id === terminalId ? { ...t, claudeContext: percent } : t
         ),
       },
     }));

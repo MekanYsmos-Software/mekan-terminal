@@ -9,6 +9,8 @@ const WAITING_DELAY_MS = 2000;
 const DATA_WINDOW_MS = 500;
 const DATA_THRESHOLD = 200;
 const CURSOR_COLOR = '#6366f1';
+const ANSI_RE = /\x1b\[[0-9;]*[a-zA-Z]|\x1b\][^\x07]*\x07|\x1b\][^\x1b]*\x1b\\/g;
+const CTX_RE = /(\d+(?:\.\d+)?)\s*%\s*ctx/;
 
 const XTERM_OPTIONS = {
   theme: {
@@ -36,7 +38,7 @@ const XTERM_OPTIONS = {
     brightWhite: '#fafafa',
   },
   fontFamily: "'Cascadia Mono', 'Cascadia Code', 'Consolas', monospace",
-  fontSize: 14,
+  fontSize: 12,
   lineHeight: 1.2,
   cursorBlink: true,
   cursorStyle: 'bar' as const,
@@ -95,7 +97,7 @@ export function getOrCreateTerminal(terminalId: string, projectId: string): Cach
   }
 
   term.attachCustomKeyEventHandler((e) => {
-    if (e.ctrlKey && e.key === 'v') {
+    if (e.ctrlKey && e.key.toLowerCase() === 'v') {
       if (e.type === 'keydown') {
         e.preventDefault();
         window.mekan.terminal.pasteImage(terminalId).then((result) => {
@@ -105,7 +107,7 @@ export function getOrCreateTerminal(terminalId: string, projectId: string): Cach
       return false;
     }
     if (e.type !== 'keydown') return true;
-    if (e.ctrlKey && e.key === 'c' && term.hasSelection()) {
+    if (e.ctrlKey && e.key.toLowerCase() === 'c' && term.hasSelection()) {
       navigator.clipboard.writeText(term.getSelection());
       term.clearSelection();
       return false;
@@ -125,8 +127,28 @@ export function getOrCreateTerminal(terminalId: string, projectId: string): Cach
     store().setWaiting(projectId, terminalId, false);
   });
 
+  term.onTitleChange((title) => {
+    const match = title.match(CTX_RE);
+    if (match) store().setClaudeContext(projectId, terminalId, parseFloat(match[1]));
+  });
+
   const removeDataListener = window.mekan.terminal.onData(terminalId, (data) => {
+    // TEMP DEBUG: log clear-related escape sequences + scrollback state
+    if (/\x1b\[[0-3]?J|\x1bc|\x1b\[\?1049[hl]/.test(data)) {
+      const seqs = data.match(/\x1b\[[0-3]?J|\x1bc|\x1b\[\?1049[hl]/g);
+      // eslint-disable-next-line no-console
+      console.log('[CLEAR-DEBUG]', terminalId, 'seqs=', JSON.stringify(seqs),
+        'baseY(scrollback)=', term.buffer.active.baseY, 'length=', term.buffer.active.length);
+    }
     term.write(data);
+
+    if (data.length < 10000 && data.includes('%')) {
+      const stripped = data.replace(ANSI_RE, '');
+      const match = stripped.match(CTX_RE);
+      if (match) {
+        store().setClaudeContext(projectId, terminalId, parseFloat(match[1]));
+      }
+    }
 
     const isUserTyping = (Date.now() - state.lastUserInputTime) < TYPING_SUPPRESS_MS;
     if (isUserTyping) return;
@@ -185,6 +207,15 @@ export function getOrCreateTerminal(terminalId: string, projectId: string): Cach
 export function destroyTerminal(terminalId: string) {
   const entry = cache.get(terminalId);
   if (entry) entry.cleanup();
+}
+
+export function pasteToTerminal(terminalId: string, projectId: string, text: string) {
+  const cached = cache.get(terminalId);
+  if (cached) {
+    cached.term.paste(text);
+  } else {
+    getOrCreateTerminal(terminalId, projectId).term.paste(text);
+  }
 }
 
 export function markUserInput(terminalId: string) {

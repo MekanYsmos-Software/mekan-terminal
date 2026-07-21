@@ -6,7 +6,7 @@ import WorktreeSection from './WorktreeSection';
 import CommitSection from './CommitSection';
 import PullRequestSection from './PullRequestSection';
 
-export default function GitPanel({ onCollapse }: { onCollapse(): void }) {
+export default function GitPanel({ onCollapse, onOpenServer }: { onCollapse(): void; onOpenServer(): void }) {
   const refresh = useGitStore((s) => s.refresh);
   const loading = useGitStore((s) => s.loading);
   const activeProject = useProjectsStore((s) => s.projects.find((p) => p.id === s.activeProjectId) ?? null);
@@ -65,7 +65,7 @@ export default function GitPanel({ onCollapse }: { onCollapse(): void }) {
       </div>
       <div className="flex-1 min-h-0 flex flex-col overflow-y-auto">
         <BranchSection />
-        <WorktreeSection project={activeProject} />
+        <WorktreeSection project={activeProject} onOpenServer={onOpenServer} />
         <PullRequestSection />
         <CommitSection />
       </div>

@@ -43,6 +43,7 @@ export function useTerminal({ terminalId, projectId }: UseTerminalOptions) {
       try {
         fitAddon.fit();
         window.mekan.terminal.resize(terminalId, term.cols, term.rows);
+        term.scrollToBottom();
         term.focus();
       } catch { /* not visible */ }
     });

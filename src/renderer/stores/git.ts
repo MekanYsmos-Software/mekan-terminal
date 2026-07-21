@@ -31,7 +31,7 @@ interface GitState {
   refreshCommits(projectPath: string): Promise<void>;
   refreshPRs(projectPath: string): Promise<void>;
   addWorktree(projectPath: string, wtPath: string, branch: string, createBranch: boolean): Promise<void>;
-  removeWorktree(projectPath: string, wtPath: string): Promise<void>;
+  removeWorktree(projectPath: string, wtPath: string, deleteLocal?: string, deleteRemote?: string): Promise<void>;
   togglePanel(): void;
   setPanel(open: boolean): void;
   toggleSection(section: string): void;
@@ -84,8 +84,8 @@ export const useGitStore = create<GitState>((set, get) => ({
     await get().refresh(projectPath);
   },
 
-  async removeWorktree(projectPath, wtPath) {
-    await window.mekan.git.worktreeRemove(projectPath, wtPath);
+  async removeWorktree(projectPath, wtPath, deleteLocal?, deleteRemote?) {
+    await window.mekan.git.worktreeRemove(projectPath, wtPath, deleteLocal, deleteRemote);
     await get().refresh(projectPath);
   },
 
