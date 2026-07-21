@@ -27,6 +27,10 @@ describe('wslToWinPath', () => {
   it('round trips with winToWslPath', () => {
     expect(wslToWinPath(winToWslPath('D:\\a\\b'))).toBe('D:\\a\\b');
   });
+
+  it('converts bare drive root', () => {
+    expect(wslToWinPath('/mnt/c')).toBe('C:\\');
+  });
 });
 
 describe('canonicalPath', () => {
@@ -45,5 +49,13 @@ describe('canonicalPath', () => {
 
   it('keeps distinct paths distinct', () => {
     expect(canonicalPath('C:\\a')).not.toBe(canonicalPath('C:\\b'));
+  });
+
+  it('equalizes drive root from WSL and Windows', () => {
+    expect(canonicalPath('/mnt/c')).toBe(canonicalPath('C:\\'));
+  });
+
+  it('equalizes drive root with trailing slash from WSL and Windows', () => {
+    expect(canonicalPath('/mnt/c/')).toBe(canonicalPath('C:\\'));
   });
 });

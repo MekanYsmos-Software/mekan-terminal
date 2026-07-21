@@ -1,5 +1,5 @@
 const WIN_DRIVE_RE = /^([A-Za-z]):[\\/](.*)$/;
-const WSL_MNT_RE = /^\/mnt\/([a-zA-Z])\/(.*)$/;
+const WSL_MNT_RE = /^\/mnt\/([a-zA-Z])(?:\/(.*))?$/;
 
 /** `C:\Projetos\x` -> `/mnt/c/Projetos/x`. Non-Windows paths pass through. */
 export function winToWslPath(p: string): string {
@@ -12,7 +12,7 @@ export function winToWslPath(p: string): string {
 export function wslToWinPath(p: string): string {
   const match = p.match(WSL_MNT_RE);
   if (!match) return p;
-  return `${match[1].toUpperCase()}:\\${match[2].replace(/\//g, '\\')}`;
+  return `${match[1].toUpperCase()}:\\${(match[2] || '').replace(/\//g, '\\')}`;
 }
 
 /**
