@@ -2,6 +2,7 @@ import { Terminal } from 'xterm';
 import { FitAddon } from 'xterm-addon-fit';
 import { WebLinksAddon } from 'xterm-addon-web-links';
 import { SearchAddon } from 'xterm-addon-search';
+import { parseClaudeTitle, parseContextUsage } from '@shared/claude-title';
 import { useTerminalsStore } from './terminals';
 
 const TYPING_SUPPRESS_MS = 1000;
@@ -10,7 +11,6 @@ const DATA_WINDOW_MS = 500;
 const DATA_THRESHOLD = 200;
 const CURSOR_COLOR = '#6366f1';
 const ANSI_RE = /\x1b\[[0-9;]*[a-zA-Z]|\x1b\][^\x07]*\x07|\x1b\][^\x1b]*\x1b\\/g;
-const CTX_RE = /(\d+(?:\.\d+)?)\s*%\s*ctx/;
 
 const XTERM_OPTIONS = {
   theme: {
@@ -128,8 +128,8 @@ export function getOrCreateTerminal(terminalId: string, projectId: string): Cach
   });
 
   term.onTitleChange((title) => {
-    const match = title.match(CTX_RE);
-    if (match) store().setClaudeContext(projectId, terminalId, parseFloat(match[1]));
+    const claudeTitle = parseClaudeTitle(title);
+    if (claudeTitle) store().setClaudeTitle(projectId, terminalId, claudeTitle);
   });
 
   const removeDataListener = window.mekan.terminal.onData(terminalId, (data) => {
@@ -142,16 +142,21 @@ export function getOrCreateTerminal(terminalId: string, projectId: string): Cach
     }
     term.write(data);
 
-    if (data.length < 10000 && data.includes('%')) {
+    if (data.length < 10000 && data.includes('/')) {
       const stripped = data.replace(ANSI_RE, '');
-      const match = stripped.match(CTX_RE);
-      if (match) {
-        store().setClaudeContext(projectId, terminalId, parseFloat(match[1]));
+      const percent = parseContextUsage(stripped);
+      if (percent !== null) {
+        store().setClaudeContext(projectId, terminalId, percent);
       }
     }
 
     const isUserTyping = (Date.now() - state.lastUserInputTime) < TYPING_SUPPRESS_MS;
     if (isUserTyping) return;
+
+    // A correlated Claude session reports its own state; the throughput
+    // heuristic would only fight it.
+    const terminal = store().getTerminals(projectId).find((t) => t.id === terminalId);
+    if (terminal?.claudeStatus) return;
 
     state.dataAccum += data.length;
     if (!state.dataAccumResetTimer) {
