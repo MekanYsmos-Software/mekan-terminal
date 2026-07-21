@@ -19,6 +19,7 @@ describe('parseClaudeTitle', () => {
 
   it('rejects the generic placeholders', () => {
     expect(parseClaudeTitle('✳ Claude Code')).toBeNull();
+    expect(parseClaudeTitle('✳ 3 awaiting input · claude agents')).toBeNull();
   });
 
   it('rejects an empty or glyph-only title', () => {

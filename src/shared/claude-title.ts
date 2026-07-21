@@ -4,6 +4,9 @@ const TITLE_GLYPHS = ['✳', '⠂', '⠐'];
 /** Claude's own placeholders — present, but they identify nothing. */
 const GENERIC_TITLES = new Set(['claude code']);
 
+/** The agent-fanout placeholder, e.g. '3 awaiting input · claude agents'. */
+const GENERIC_AGENTS_RE = /awaiting input · claude agents$/i;
+
 /**
  * Extracts the model-generated session title from an OSC 0 title.
  * Returns null when the title did not come from Claude Code (no glyph prefix)
@@ -16,7 +19,7 @@ export function parseClaudeTitle(title: string): string | null {
   if (!rest) return null;
 
   const lower = rest.toLowerCase();
-  if (GENERIC_TITLES.has(lower)) return null;
+  if (GENERIC_TITLES.has(lower) || GENERIC_AGENTS_RE.test(lower)) return null;
 
   return rest;
 }

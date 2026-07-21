@@ -30,6 +30,19 @@ function inferNameSource(cfg: TerminalConfig): 'auto' | 'user' {
   return AUTO_NAME_RE.test(cfg.name) ? 'auto' : 'user';
 }
 
+/**
+ * A terminal in a background project going quiet is what the window flash
+ * reports. Shared by the byte heuristic and by Claude-driven transitions.
+ */
+function notifyBusyFinished(
+  projectId: string,
+  set: (partial: (s: TerminalsState) => Partial<TerminalsState>) => void,
+) {
+  if (useProjectsStore.getState().activeProjectId === projectId) return;
+  window.mekan.window.flashIfBlurred();
+  set((s) => ({ notifiedProjectIds: { ...s.notifiedProjectIds, [projectId]: true } }));
+}
+
 interface TerminalsState {
   terminals: Record<string, TerminalInstance[]>;
   savedCounts: Record<string, number>;
@@ -229,11 +242,7 @@ export const useTerminalsStore = create<TerminalsState>((set, get) => ({
       },
     }));
     if (!busy && terminal.busy && !terminal.isServer) {
-      const isActiveProject = useProjectsStore.getState().activeProjectId === projectId;
-      if (!isActiveProject) {
-        window.mekan.window.flashIfBlurred();
-        set((s) => ({ notifiedProjectIds: { ...s.notifiedProjectIds, [projectId]: true } }));
-      }
+      notifyBusyFinished(projectId, set);
     }
   },
 
@@ -280,11 +289,17 @@ export const useTerminalsStore = create<TerminalsState>((set, get) => ({
 
   applyClaudeSessions(sessions) {
     const all = get().terminals;
+    // Correlate against every terminal at once, not per project: two projects
+    // pointing at the same cwd must contend for a session rather than each
+    // claiming it, which would mirror one conversation onto both tabs.
+    const everyTerminal = Object.values(all).flat();
+    const matches = correlateSessions(sessions, everyTerminal as CorrelationTarget[]);
+
     const next: Record<string, TerminalInstance[]> = {};
+    const finished: Array<{ projectId: string; terminalId: string }> = [];
     let changed = false;
 
     for (const [projectId, terminals] of Object.entries(all)) {
-      const matches = correlateSessions(sessions, terminals as CorrelationTarget[]);
       const updated = terminals.map((t) => {
         const session = matches[t.id];
         const claudeStatus = session?.status;
@@ -299,15 +314,29 @@ export const useTerminalsStore = create<TerminalsState>((set, get) => ({
         }
         changed = true;
         if (!claudeStatus) {
-          // No session: leave busy/waiting to the byte heuristic.
-          return { ...t, claudeStatus: undefined, claudeSessionId: undefined };
+          // The session is gone. Drop everything derived from it — leaving
+          // busy set would strand the tab, since the byte heuristic only ever
+          // clears a flag it set itself, and the title must revert to `name`.
+          return {
+            ...t,
+            claudeStatus: undefined,
+            claudeSessionId: undefined,
+            claudeTitle: undefined,
+            busy: false,
+            waiting: false,
+          };
         }
+        if (t.busy && !busy && !t.isServer) finished.push({ projectId, terminalId: t.id });
         return { ...t, claudeStatus, claudeSessionId: session.sessionId, busy, waiting };
       });
       next[projectId] = updated;
     }
 
-    if (changed) set({ terminals: next });
+    if (!changed) return;
+    set({ terminals: next });
+    // busy → not busy is what the window flash reacts to; Claude-driven
+    // transitions bypass setBusy, so notify explicitly.
+    for (const { projectId } of finished) notifyBusyFinished(projectId, set);
   },
 
   clearNotification(projectId) {
