@@ -1,11 +1,14 @@
-import { BrowserWindow } from 'electron';
 import { startScanning, stopScanning } from '../claude-sessions';
+import * as windowManager from '../window-manager';
 import type { ClaudeSession } from '@shared/types';
 
-export function register(win: BrowserWindow) {
+export function register() {
   startScanning((sessions: ClaudeSession[]) => {
-    if (win.isDestroyed()) return;
-    win.webContents.send('claude-sessions:update', sessions);
+    // Every window scans the same session set; each one correlates only against
+    // the terminals it holds, so two windows cannot claim the same session.
+    for (const win of windowManager.allWindows()) {
+      win.webContents.send('claude-sessions:update', sessions);
+    }
   });
 }
 

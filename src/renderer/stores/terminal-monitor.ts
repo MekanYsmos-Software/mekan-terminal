@@ -14,7 +14,18 @@ const CURSOR_COLOR = '#6366f1';
 const FOCUS_REPORTS = new Set(['\x1b[I', '\x1b[O']);
 const ANSI_RE = /\x1b\[[0-9;]*[a-zA-Z]|\x1b\][^\x07]*\x07|\x1b\][^\x1b]*\x1b\\/g;
 
+// node-pty spawns with ConPTY on Windows. Without telling xterm the backend and
+// Windows build, its reflow miscalculates ConPTY's line-wrap semantics on
+// resize, leaving stale columns on the right edge (Claude Code's TUI shows this
+// as broken frames after a pane resizes). Passing the build lets xterm pick the
+// native-reflow path on modern ConPTY instead of the legacy line-joining one.
+const WINDOWS_BUILD = window.mekan.utils.windowsBuild;
+const windowsPty = WINDOWS_BUILD
+  ? { windowsPty: { backend: 'conpty' as const, buildNumber: WINDOWS_BUILD } }
+  : {};
+
 const XTERM_OPTIONS = {
+  ...windowsPty,
   theme: {
     background: '#09090b',
     foreground: '#d4d4d8',
@@ -147,13 +158,6 @@ export function getOrCreateTerminal(terminalId: string, projectId: string): Cach
   });
 
   const removeDataListener = window.mekan.terminal.onData(terminalId, (data) => {
-    // TEMP DEBUG: log clear-related escape sequences + scrollback state
-    if (/\x1b\[[0-3]?J|\x1bc|\x1b\[\?1049[hl]/.test(data)) {
-      const seqs = data.match(/\x1b\[[0-3]?J|\x1bc|\x1b\[\?1049[hl]/g);
-      // eslint-disable-next-line no-console
-      console.log('[CLEAR-DEBUG]', terminalId, 'seqs=', JSON.stringify(seqs),
-        'baseY(scrollback)=', term.buffer.active.baseY, 'length=', term.buffer.active.length);
-    }
     term.write(data);
 
     if (data.length < 10000 && data.includes('/')) {
@@ -198,6 +202,13 @@ export function getOrCreateTerminal(terminalId: string, projectId: string): Cach
     }
   });
 
+  // Retained output replayed by the main process when this window adopts the
+  // terminal. Written straight through: it is history the user has already
+  // seen, so it must not drive the busy heuristic or a notification.
+  const removeReplayListener = window.mekan.terminal.onReplay(terminalId, (data) => {
+    term.write(data);
+  });
+
   const removeStatusListener = window.mekan.terminal.onStatus(terminalId, (status, exitCode) => {
     store().updateStatus(projectId, terminalId, status, exitCode);
     if (status === 'exited') {
@@ -207,11 +218,18 @@ export function getOrCreateTerminal(terminalId: string, projectId: string): Cach
     }
   });
 
+  // Claim this terminal for this window now that every listener is live. When
+  // the terminal already belongs here this is a no-op; when it was just handed
+  // over from another window, main replays the retained output and the current
+  // status, so nothing is missed by attaching only after subscribing.
+  window.mekan.terminal.attach(terminalId);
+
   function cleanup() {
     if (state.busyTimer) clearTimeout(state.busyTimer);
     if (state.waitingTimer) clearTimeout(state.waitingTimer);
     if (state.dataAccumResetTimer) clearTimeout(state.dataAccumResetTimer);
     removeDataListener();
+    removeReplayListener();
     removeStatusListener();
     term.dispose();
     cache.delete(terminalId);

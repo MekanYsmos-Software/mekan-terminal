@@ -21,6 +21,12 @@ export function register() {
     claudeManager.kill(terminalId);
   });
 
+  ipcMain.on('claude:attach', (event, terminalId: string) => {
+    const win = BrowserWindow.fromWebContents(event.sender);
+    if (!win) return;
+    claudeManager.attachWindow(terminalId, win);
+  });
+
   ipcMain.handle('claude:session:load', (_event, projectId: string, terminalId: string) => {
     return configStore.readClaudeSession(projectId, terminalId);
   });

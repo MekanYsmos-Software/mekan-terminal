@@ -5,6 +5,7 @@ import { useTerminalsStore } from '../../stores/terminals';
 import { useProjectsStore } from '../../stores/projects';
 import { useTasksStore } from '../../stores/tasks';
 import { useGitStore } from '../../stores/git';
+import { useWindowsStore } from '../../stores/windows';
 
 const EMPTY_TASKS: ProjectTask[] = [];
 
@@ -54,6 +55,13 @@ export default function ProjectItem({ project, active, notified, groups, onClick
   const loadTasks = useTasksStore((s) => s.loadTasks);
   const pendingTasks = projectTasks.filter((t) => t.status !== 'done').length;
   const doneTasks = projectTasks.filter((t) => t.status === 'done').length;
+  const owners = useWindowsStore((s) => s.owners);
+  const selfWindowId = useWindowsStore((s) => s.selfWindowId);
+  const mainWindowId = useWindowsStore((s) => s.mainWindowId);
+  const owner = owners[project.id] ?? mainWindowId;
+  const inOtherWindow = selfWindowId !== null && owner !== null && owner !== selfWindowId;
+  const snapshotProject = useTerminalsStore((s) => s.snapshotProject);
+  const releaseProject = useTerminalsStore((s) => s.releaseProject);
 
   useEffect(() => {
     loadTasks(project.id);
@@ -105,6 +113,12 @@ export default function ProjectItem({ project, active, notified, groups, onClick
     e.preventDefault();
     setMenuPos({ x: e.clientX, y: e.clientY });
     setShowMenu(true);
+  }
+
+  async function openInNewWindow() {
+    const snapshots = snapshotProject(project.id);
+    const opened = await window.mekan.window.openProject(project.id, snapshots);
+    if (opened) releaseProject(project.id);
   }
 
   function commitRename() {
@@ -163,9 +177,7 @@ export default function ProjectItem({ project, active, notified, groups, onClick
       className={`group relative flex flex-wrap items-start gap-x-2.5 gap-y-0 px-2.5 py-2 rounded-lg cursor-pointer transition-all duration-200 ${
         active
           ? 'bg-surface-3/80 text-white shadow-subtle ring-1 ring-accent/20'
-          : notified
-            ? 'bg-amber-500/5 text-zinc-300 ring-1 ring-amber-500/30 hover:bg-amber-500/10'
-            : 'text-zinc-400 hover:bg-surface-2/60 hover:text-zinc-200'
+          : 'text-zinc-400 hover:bg-surface-2/60 hover:text-zinc-200'
       }`}
       onClick={onClick}
       onContextMenu={handleContextMenu}
@@ -195,7 +207,15 @@ export default function ProjectItem({ project, active, notified, groups, onClick
         ) : (
           <div className="text-sm font-medium truncate leading-tight flex items-center gap-1.5">
             {project.name}
-            {notified && <span className="w-2 h-2 rounded-full bg-amber-500 animate-pulse flex-shrink-0" title="Terminal finished" />}
+            {inOtherWindow && (
+              <span className="text-zinc-600 flex-shrink-0" title="Open in another window">
+                <svg width="10" height="10" viewBox="0 0 12 12" fill="none">
+                  <rect x="0.75" y="2.75" width="7.5" height="6.5" rx="1" stroke="currentColor" strokeWidth="1.1" />
+                  <path d="M4.5 2.75V1.75a1 1 0 0 1 1-1h4.75a1 1 0 0 1 1 1V6.5a1 1 0 0 1-1 1H9.5" stroke="currentColor" strokeWidth="1.1" strokeLinecap="round" />
+                </svg>
+              </span>
+            )}
+            {notified &&<span className="w-2 h-2 rounded-full bg-amber-500 animate-pulse flex-shrink-0" title="Terminal finished" />}
           </div>
         )}
         {editingServer ? (
@@ -340,6 +360,17 @@ export default function ProjectItem({ project, active, notified, groups, onClick
             }}
           >
             Rename
+          </button>
+          <button
+            className="block w-full text-left px-3 py-1.5 text-xs text-zinc-300 hover:bg-surface-3 hover:text-white transition-colors whitespace-nowrap disabled:text-zinc-600 disabled:hover:bg-transparent disabled:hover:text-zinc-600"
+            disabled={inOtherWindow}
+            onClick={(e) => {
+              e.stopPropagation();
+              setShowMenu(false);
+              openInNewWindow();
+            }}
+          >
+            Open in New Window
           </button>
           <button
             className="block w-full text-left px-3 py-1.5 text-xs text-zinc-300 hover:bg-surface-3 hover:text-white transition-colors whitespace-nowrap"

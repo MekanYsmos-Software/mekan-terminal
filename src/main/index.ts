@@ -1,5 +1,4 @@
 import { app, BrowserWindow, ipcMain, shell } from 'electron';
-import path from 'path';
 import { autoUpdater } from 'electron-updater';
 import log from 'electron-log';
 import * as configStore from './config-store';
@@ -11,6 +10,8 @@ import * as claudeIpc from './ipc/claude';
 import * as claudeUsageIpc from './ipc/claude-usage';
 import * as clipboardIpc from './ipc/clipboard';
 import * as claudeSessionsIpc from './ipc/claude-sessions';
+import * as windowIpc from './ipc/window';
+import * as windowManager from './window-manager';
 import * as ptyManager from './pty-manager';
 import * as claudeManager from './claude-manager';
 
@@ -24,41 +25,6 @@ process.on('uncaughtException', (err) => {
   console.error('Uncaught exception:', err);
 });
 
-let mainWindow: BrowserWindow | null = null;
-
-function createWindow() {
-  mainWindow = new BrowserWindow({
-    width: 1280,
-    height: 800,
-    minWidth: 640,
-    minHeight: 480,
-    title: 'Mekan Terminal',
-    backgroundColor: '#0e0e10',
-    frame: false,
-    webPreferences: {
-      preload: path.join(__dirname, 'preload.js'),
-      contextIsolation: true,
-      nodeIntegration: false,
-    },
-  });
-
-  if (process.env.NODE_ENV === 'development') {
-    mainWindow.loadURL('http://localhost:5173');
-  } else {
-    mainWindow.loadFile(path.join(__dirname, '../renderer/index.html'));
-  }
-
-  mainWindow.on('maximize', () => {
-    mainWindow?.webContents.send('window:maximized-change', true);
-  });
-  mainWindow.on('unmaximize', () => {
-    mainWindow?.webContents.send('window:maximized-change', false);
-  });
-  mainWindow.on('closed', () => {
-    mainWindow = null;
-  });
-}
-
 function setupAutoUpdater() {
   autoUpdater.autoDownload = true;
   autoUpdater.autoInstallOnAppQuit = true;
@@ -69,7 +35,7 @@ function setupAutoUpdater() {
 
   autoUpdater.on('update-available', (info) => {
     log.info('Auto-updater: update available', info.version);
-    mainWindow?.webContents.send('updater:available', info.version);
+    for (const win of windowManager.allWindows()) win.webContents.send('updater:available', info.version);
   });
 
   autoUpdater.on('update-not-available', (info) => {
@@ -82,7 +48,7 @@ function setupAutoUpdater() {
 
   autoUpdater.on('update-downloaded', (info) => {
     log.info('Auto-updater: update downloaded', info.version);
-    mainWindow?.webContents.send('updater:downloaded', info.version);
+    for (const win of windowManager.allWindows()) win.webContents.send('updater:downloaded', info.version);
   });
 
   autoUpdater.on('error', (err) => {
@@ -110,20 +76,21 @@ app.whenReady().then(() => {
     if (url.startsWith('https://') || url.startsWith('http://')) shell.openExternal(url);
   });
 
-  ipcMain.on('window:minimize', () => mainWindow?.minimize());
-  ipcMain.on('window:maximize', () => {
-    if (mainWindow?.isMaximized()) mainWindow.unmaximize();
-    else mainWindow?.maximize();
+  ipcMain.on('window:minimize', (event) => {
+    BrowserWindow.fromWebContents(event.sender)?.minimize();
   });
-  ipcMain.on('window:close', () => mainWindow?.close());
-  ipcMain.on('window:flash-if-blurred', () => {
-    if (mainWindow && !mainWindow.isFocused()) {
-      mainWindow.flashFrame(true);
-    }
+  ipcMain.on('window:maximize', (event) => {
+    const win = BrowserWindow.fromWebContents(event.sender);
+    if (!win) return;
+    if (win.isMaximized()) win.unmaximize();
+    else win.maximize();
   });
-
-  createWindow();
-  if (mainWindow) claudeSessionsIpc.register(mainWindow);
+  ipcMain.on('window:close', (event) => {
+    BrowserWindow.fromWebContents(event.sender)?.close();
+  });
+  windowIpc.register();
+  windowManager.createMainWindow();
+  claudeSessionsIpc.register();
   setupAutoUpdater();
 });
 

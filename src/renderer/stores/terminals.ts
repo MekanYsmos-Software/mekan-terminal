@@ -1,10 +1,27 @@
 import { create } from 'zustand';
-import type { TerminalInstance, ShellType, TerminalConfig, ClaudeSession } from '@shared/types';
+import type { TerminalInstance, ShellType, TerminalConfig, ClaudeSession, TerminalSnapshot } from '@shared/types';
 import { correlateSessions, type CorrelationTarget } from '@shared/claude-correlate';
+import { toSnapshot, fromSnapshot } from '@shared/terminal-snapshot';
 import { useProjectsStore } from './projects';
 import { destroyTerminal } from './terminal-monitor';
 
 const EMPTY: TerminalInstance[] = [];
+
+/**
+ * How long a newly observed Claude status must persist before it is committed
+ * to the UI. Sessions flap between idle/busy/waiting between polls; without a
+ * hold the project cards and tab dots churn on transitions that never settle.
+ */
+const STATUS_HOLD_MS = 5000;
+
+interface PendingStatus {
+  status: TerminalInstance['claudeStatus'];
+  sessionId: string | undefined;
+  since: number;
+}
+
+/** terminalId → the status seen but not yet held long enough to commit. */
+const pendingStatuses = new Map<string, PendingStatus>();
 
 function saveLayout(projectId: string, terminals: TerminalInstance[]) {
   const configs: TerminalConfig[] = terminals.map((t) => ({
@@ -16,6 +33,9 @@ function saveLayout(projectId: string, terminals: TerminalInstance[]) {
     createdAt: t.createdAt,
   }));
   window.mekan.layout.save({ projectId, terminals: configs });
+  // A window that is closed cannot be asked for its terminals, so keep the
+  // main process's snapshot current on every layout change.
+  window.mekan.window.reportSnapshot(projectId, terminals.map(toSnapshot));
 }
 
 const AUTO_NAME_RE = /^(PS|WSL|CMD|Claude|Server) \d+$/;
@@ -31,15 +51,15 @@ function inferNameSource(cfg: TerminalConfig): 'auto' | 'user' {
 }
 
 /**
- * A terminal in a background project going quiet is what the window flash
- * reports. Shared by the byte heuristic and by Claude-driven transitions.
+ * A terminal in a background project going quiet is what the in-app
+ * notification dot reports. Shared by the byte heuristic and by
+ * Claude-driven transitions.
  */
 function notifyBusyFinished(
   projectId: string,
   set: (partial: (s: TerminalsState) => Partial<TerminalsState>) => void,
 ) {
   if (useProjectsStore.getState().activeProjectId === projectId) return;
-  window.mekan.window.flashIfBlurred();
   set((s) => ({ notifiedProjectIds: { ...s.notifiedProjectIds, [projectId]: true } }));
 }
 
@@ -57,6 +77,9 @@ interface TerminalsState {
   restartTerminal(projectId: string, terminalId: string): Promise<void>;
   renameTerminal(projectId: string, terminalId: string, name: string): void;
   reorderTerminals(projectId: string, fromIndex: number, toIndex: number): void;
+  adoptTerminals(projectId: string, snapshots: TerminalSnapshot[]): void;
+  releaseProject(projectId: string): void;
+  snapshotProject(projectId: string): TerminalSnapshot[];
   updateStatus(projectId: string, terminalId: string, status: TerminalInstance['status'], exitCode: number | null): void;
   setBusy(projectId: string, terminalId: string, busy: boolean): void;
   setWaiting(projectId: string, terminalId: string, waiting: boolean): void;
@@ -144,12 +167,21 @@ export const useTerminalsStore = create<TerminalsState>((set, get) => ({
     if (existing && existing.length > 0) return;
     const layout = await window.mekan.layout.load(projectId);
     if (!layout || !layout.terminals || layout.terminals.length === 0) return;
+    // An adoption can land while the layout was being read. Its terminals are
+    // already-running processes, so spawning from the layout on top of them
+    // would double every PTY and write a layout with twice the terminals.
+    if ((get().terminals[projectId] ?? []).length > 0) return;
+    let spawned = 0;
     for (const cfg of layout.terminals) {
+      // Each spawn awaits too, so re-check every iteration: anything in the
+      // list beyond what this loop put there came from an adoption.
+      if ((get().terminals[projectId] ?? []).length > spawned) return;
       if (cfg.isServer) continue;
       await get().spawnTerminal(projectId, cfg.cwd, cfg.shell);
       const terms = get().terminals[projectId] || [];
       const last = terms[terms.length - 1];
       if (!last) continue;
+      spawned = terms.length;
       const restored = (get().terminals[projectId] || []).map((t) =>
         t.id === last.id
           ? {
@@ -185,14 +217,15 @@ export const useTerminalsStore = create<TerminalsState>((set, get) => ({
     destroyTerminal(terminalId);
     const newId = await window.mekan.terminal.restart(terminalId);
     if (!newId) return;
+    const updated = (get().terminals[projectId] || []).map((t) =>
+      t.id === terminalId ? { ...t, id: newId, status: 'running' as const, exitCode: null, busy: false, waiting: false } : t
+    );
     set((s) => ({
-      terminals: {
-        ...s.terminals,
-        [projectId]: (s.terminals[projectId] || []).map((t) =>
-          t.id === terminalId ? { ...t, id: newId, status: 'running' as const, exitCode: null, busy: false, waiting: false } : t
-        ),
-      },
+      terminals: { ...s.terminals, [projectId]: updated },
     }));
+    // The id changed, so the snapshot main holds for the next adopting window
+    // would otherwise still name the killed PTY.
+    saveLayout(projectId, updated);
   },
 
   renameTerminal(projectId, terminalId, name) {
@@ -216,6 +249,31 @@ export const useTerminalsStore = create<TerminalsState>((set, get) => ({
       terminals: { ...s.terminals, [projectId]: updated },
     }));
     saveLayout(projectId, updated);
+  },
+
+  adoptTerminals(projectId, snapshots) {
+    // The processes are already running in the main process; this only
+    // rebuilds the view of them. No spawn, no layout write — the layout on
+    // disk is unchanged by a move between windows.
+    set((s) => ({
+      terminals: { ...s.terminals, [projectId]: snapshots.map(fromSnapshot) },
+    }));
+  },
+
+  releaseProject(projectId) {
+    // Drop the project's terminals from this window without killing anything:
+    // the receiving window adopts the same live processes.
+    for (const t of get().terminals[projectId] || EMPTY) {
+      destroyTerminal(t.id);
+    }
+    set((s) => {
+      const { [projectId]: _, ...rest } = s.terminals;
+      return { terminals: rest };
+    });
+  },
+
+  snapshotProject(projectId) {
+    return (get().terminals[projectId] || EMPTY).map(toSnapshot);
   },
 
   updateStatus(projectId, terminalId, status, exitCode) {
@@ -297,10 +355,13 @@ export const useTerminalsStore = create<TerminalsState>((set, get) => ({
 
     const next: Record<string, TerminalInstance[]> = {};
     const finished: Array<{ projectId: string; terminalId: string }> = [];
+    const seen = new Set<string>();
+    const now = Date.now();
     let changed = false;
 
     for (const [projectId, terminals] of Object.entries(all)) {
       const updated = terminals.map((t) => {
+        seen.add(t.id);
         const session = matches[t.id];
         const claudeStatus = session?.status;
         const busy = claudeStatus === 'busy' || claudeStatus === 'shell';
@@ -310,8 +371,21 @@ export const useTerminalsStore = create<TerminalsState>((set, get) => ({
           t.claudeSessionId === session?.sessionId &&
           (!claudeStatus || (t.busy === busy && t.waiting === waiting))
         ) {
+          // Back to what is already on screen — whatever was pending was a blip.
+          pendingStatuses.delete(t.id);
           return t;
         }
+
+        // Something differs. Hold it until it has stayed put for STATUS_HOLD_MS;
+        // a status that flips again before then restarts the clock.
+        const pending = pendingStatuses.get(t.id);
+        if (!pending || pending.status !== claudeStatus || pending.sessionId !== session?.sessionId) {
+          pendingStatuses.set(t.id, { status: claudeStatus, sessionId: session?.sessionId, since: now });
+          return t;
+        }
+        if (now - pending.since < STATUS_HOLD_MS) return t;
+        pendingStatuses.delete(t.id);
+
         changed = true;
         if (!claudeStatus) {
           // The session is gone. Drop everything derived from it — leaving
@@ -332,9 +406,13 @@ export const useTerminalsStore = create<TerminalsState>((set, get) => ({
       next[projectId] = updated;
     }
 
+    for (const id of pendingStatuses.keys()) {
+      if (!seen.has(id)) pendingStatuses.delete(id);
+    }
+
     if (!changed) return;
     set({ terminals: next });
-    // busy → not busy is what the window flash reacts to; Claude-driven
+    // busy → not busy is what the notification dot reacts to; Claude-driven
     // transitions bypass setBusy, so notify explicitly.
     for (const { projectId } of finished) notifyBusyFinished(projectId, set);
   },

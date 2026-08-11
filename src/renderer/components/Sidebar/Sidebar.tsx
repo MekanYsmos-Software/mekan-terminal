@@ -21,6 +21,19 @@ export default function Sidebar({ onToggleServer, serverPopupOpen, onCollapse }:
   const loadSavedCounts = useTerminalsStore((s) => s.loadSavedCounts);
   const notifiedProjectIds = useTerminalsStore((s) => s.notifiedProjectIds);
   const clearNotification = useTerminalsStore((s) => s.clearNotification);
+  const allTerminals = useTerminalsStore((s) => s.terminals);
+  const savedCounts = useTerminalsStore((s) => s.savedCounts);
+
+  const [showActiveOnly, setShowActiveOnly] = useState(false);
+
+  // Mirror ProjectItem's count logic: live terminals when the project is
+  // open, otherwise the persisted count, excluding server terminals.
+  function projectTerminalCount(projectId: string) {
+    if (projectId in allTerminals) {
+      return allTerminals[projectId].filter((t) => !t.isServer).length;
+    }
+    return savedCounts[projectId] || 0;
+  }
 
   const [dragType, setDragType] = useState<'project' | 'group' | null>(null);
   const [dragProjectId, setDragProjectId] = useState<string | null>(null);
@@ -235,6 +248,22 @@ export default function Sidebar({ onToggleServer, serverPopupOpen, onCollapse }:
           </button>
         </div>
       </div>
+      <div className="px-4 pb-2 flex-shrink-0">
+        <button
+          onClick={() => setShowActiveOnly((v) => !v)}
+          className={`w-full flex items-center justify-center gap-1.5 px-2 py-1.5 rounded-md text-xs font-medium transition-all duration-200 ${
+            showActiveOnly
+              ? 'bg-accent/20 text-accent shadow-glow-sm'
+              : 'bg-surface-3 text-zinc-500 hover:text-white hover:bg-surface-2'
+          }`}
+          title={showActiveOnly ? 'Show all projects' : 'Show only projects with terminals'}
+        >
+          <svg width="12" height="12" viewBox="0 0 16 16" fill="none">
+            <path d="M2 4h12M4 8h8M6 12h4" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round"/>
+          </svg>
+          {showActiveOnly ? 'Active only' : 'Filter active'}
+        </button>
+      </div>
       <div className="flex-1 overflow-y-auto px-2 pb-2 space-y-0.5">
         {loading && (
           <div className="text-xs text-zinc-600 px-2 py-6 text-center animate-pulse-subtle">Loading...</div>
@@ -266,7 +295,9 @@ export default function Sidebar({ onToggleServer, serverPopupOpen, onCollapse }:
         {!loading && sortedGroups.map((group) => {
           const groupProjects = projects
             .filter((p) => p.groupId === group.id)
+            .filter((p) => !showActiveOnly || projectTerminalCount(p.id) > 0)
             .sort((a, b) => a.order - b.order);
+          if (showActiveOnly && groupProjects.length === 0) return null;
           const isOver = overGroupId === group.id && dragType === 'group' && dragGroupId !== group.id;
           const isProjectDropTarget = overGroupId === group.id && dragType === 'project' && !overProjectId;
 

@@ -3,6 +3,7 @@ import path from 'path';
 import { execSync } from 'child_process';
 import type { BrowserWindow } from 'electron';
 import type { TerminalStatus, ShellType } from '@shared/types';
+import { createScrollbackBuffer, SCROLLBACK_LIMIT_BYTES, type ScrollbackBuffer } from './scrollback-buffer';
 
 const pty = require('node-pty');
 
@@ -14,6 +15,17 @@ interface PtyEntry {
   exitCode: number | null;
   cwd: string;
   shellType: ShellType;
+  /**
+   * Resolved at send time rather than captured in the listener closures, so a
+   * terminal can be handed to another window without restarting the process.
+   */
+  win: BrowserWindow;
+  history: ScrollbackBuffer;
+  /**
+   * Id of the last window the retained history was replayed into. Guards against
+   * replaying on top of output a window already received live.
+   */
+  replayedTo: number;
 }
 
 const instances = new Map<string, PtyEntry>();
@@ -160,19 +172,23 @@ export function spawn(projectId: string, cwd: string, win: BrowserWindow, shellT
     exitCode: null,
     cwd,
     shellType: type,
+    win,
+    history: createScrollbackBuffer(SCROLLBACK_LIMIT_BYTES),
+    replayedTo: win.id,
   };
 
   proc.onData((data: string) => {
-    if (!win.isDestroyed()) {
-      win.webContents.send(`pty:data:${id}`, data);
+    entry.history.append(data);
+    if (!entry.win.isDestroyed()) {
+      entry.win.webContents.send(`pty:data:${id}`, data);
     }
   });
 
   proc.onExit(({ exitCode }: { exitCode: number }) => {
     entry.status = 'exited';
     entry.exitCode = exitCode;
-    if (!win.isDestroyed()) {
-      win.webContents.send(`pty:status:${id}`, 'exited', exitCode);
+    if (!entry.win.isDestroyed()) {
+      entry.win.webContents.send(`pty:status:${id}`, 'exited', exitCode);
     }
   });
 
@@ -210,6 +226,7 @@ export function resize(id: string, cols: number, rows: number) {
 export function kill(id: string) {
   const entry = instances.get(id);
   if (entry) {
+    entry.history.clear();
     try {
       entry.process.kill();
     } catch {
@@ -225,6 +242,45 @@ export function restart(id: string, win: BrowserWindow): string | null {
   const { projectId, cwd, shellType } = entry;
   kill(id);
   return spawn(projectId, cwd, win, shellType);
+}
+
+/**
+ * Re-point a terminal at `win` without replaying. Used for the sweep over a
+ * project's terminals at handover time, when no pane has subscribed yet — the
+ * replay is driven by the pane itself through `attachWindow`.
+ */
+export function reassignWindow(id: string, win: BrowserWindow) {
+  const entry = instances.get(id);
+  if (entry) entry.win = win;
+}
+
+/**
+ * Claim a terminal for `win` and replay its retained output into it. Called by
+ * a renderer once its pane has subscribed, so replay and subsequent live output
+ * arrive in order — Electron delivers messages from one sender in send order,
+ * across channels, so `pty:replay` landing before later `pty:data` is
+ * guaranteed. Replaying is skipped when this window has already been replayed
+ * to, which covers both a terminal it spawned itself and a pane remounting.
+ */
+export function attachWindow(id: string, win: BrowserWindow): boolean {
+  const entry = instances.get(id);
+  if (!entry) return false;
+  entry.win = win;
+  if (entry.replayedTo === win.id) return false;
+  entry.replayedTo = win.id;
+  if (win.isDestroyed()) return false;
+  const history = entry.history.read();
+  if (history) win.webContents.send(`pty:replay:${id}`, history);
+  win.webContents.send(`pty:status:${id}`, entry.status, entry.exitCode);
+  return true;
+}
+
+export function listByProject(projectId: string): string[] {
+  const ids: string[] = [];
+  for (const entry of instances.values()) {
+    if (entry.projectId === projectId) ids.push(entry.id);
+  }
+  return ids;
 }
 
 export function killAll() {

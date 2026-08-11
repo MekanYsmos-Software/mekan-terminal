@@ -50,6 +50,38 @@ export interface TerminalConfig {
   createdAt?: number;
 }
 
+/**
+ * A terminal handed from one window to another. Carries the display metadata
+ * that only the sending renderer knows, keyed by the live PTY id so the
+ * receiving window adopts the running process instead of spawning a new one.
+ */
+export interface TerminalSnapshot {
+  id: string;
+  projectId: string;
+  status: TerminalStatus;
+  exitCode: number | null;
+  cwd: string;
+  shell: ShellType;
+  isServer: boolean;
+  name: string;
+  nameSource: 'auto' | 'user';
+  createdAt: number;
+}
+
+/** Ownership snapshot pushed to every window whenever it changes. */
+export interface WindowOwnership {
+  selfWindowId: number;
+  mainWindowId: number | null;
+  /** projectId → owning windowId. A project absent here belongs to the main window. */
+  owners: Record<string, number>;
+}
+
+/** What a window receives when a project is handed to it. */
+export interface AdoptPayload {
+  projectId: string;
+  terminals: TerminalSnapshot[];
+}
+
 /** Tab label: a user-typed name always wins over Claude's session title. */
 export function terminalDisplayName(t: TerminalInstance): string {
   if (t.nameSource === 'user') return t.name;
@@ -186,8 +218,10 @@ export interface IpcApi {
     resize(terminalId: string, cols: number, rows: number): void;
     kill(terminalId: string): void;
     restart(terminalId: string): Promise<string | null>;
+    attach(terminalId: string): void;
     pasteImage(terminalId: string): Promise<PasteResult>;
     onData(terminalId: string, callback: (data: string) => void): () => void;
+    onReplay(terminalId: string, callback: (data: string) => void): () => void;
     onStatus(terminalId: string, callback: (status: TerminalStatus, exitCode: number | null) => void): () => void;
   };
   git: {
@@ -225,19 +259,29 @@ export interface IpcApi {
     send(terminalId: string, message: string): void;
     abort(terminalId: string): void;
     kill(terminalId: string): void;
+    attach(terminalId: string): void;
     onEvent(terminalId: string, callback: (event: ClaudeStreamEvent) => void): () => void;
     loadSession(projectId: string, terminalId: string): Promise<ClaudeChatSession | null>;
     saveSession(projectId: string, terminalId: string, session: ClaudeChatSession): Promise<void>;
   };
   utils: {
     getPathForFile(file: File): string;
+    /** Windows build number (e.g. 26200), or null off Windows. Lets xterm pick the right ConPTY reflow logic. */
+    windowsBuild: number | null;
   };
   window: {
     minimize(): void;
     maximize(): void;
     close(): void;
-    flashIfBlurred(): void;
     onMaximizedChange(callback: (maximized: boolean) => void): () => void;
+    openProject(projectId: string, terminals: TerminalSnapshot[]): Promise<boolean>;
+    transferProject(projectId: string, targetWindowId: number, terminals: TerminalSnapshot[]): Promise<boolean>;
+    claimProject(projectId: string): Promise<boolean>;
+    requestAdopt(): Promise<AdoptPayload | null>;
+    reportSnapshot(projectId: string, terminals: TerminalSnapshot[]): void;
+    ownership(): Promise<WindowOwnership>;
+    onOwnershipChanged(callback: (state: WindowOwnership) => void): () => void;
+    onAdoptAvailable(callback: (projectId: string) => void): () => void;
   };
   updater: {
     onUpdateAvailable(callback: (version: string) => void): () => void;

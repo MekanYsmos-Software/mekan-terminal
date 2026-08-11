@@ -6,6 +6,8 @@ import GitPanel from './components/GitPanel/GitPanel';
 import ServerTerminalPopup from './components/ServerTerminalPopup/ServerTerminalPopup';
 import { useGitStore } from './stores/git';
 import { useTerminalsStore } from './stores/terminals';
+import { useWindowsStore } from './stores/windows';
+import { useProjectsStore } from './stores/projects';
 
 export default function App() {
   const [serverPopupOpen, setServerPopupOpen] = useState(false);
@@ -28,7 +30,25 @@ export default function App() {
     const unsubscribeSessions = window.mekan.claudeSessions.onUpdate((sessions) => {
       useTerminalsStore.getState().applyClaudeSessions(sessions);
     });
-    return () => { offMaximized(); offAvailable(); offDownloaded(); unsubscribeSessions(); };
+    useWindowsStore.getState().init();
+    const offOwnership = window.mekan.window.onOwnershipChanged((state) => {
+      useWindowsStore.getState().setOwnership(state);
+    });
+    const offAdopt = window.mekan.window.onAdoptAvailable(async () => {
+      // Main queues pending adoptions, so more than one project can be waiting
+      // on a single notification. Drain until there is nothing left.
+      for (;;) {
+        const payload = await window.mekan.window.requestAdopt();
+        if (!payload) return;
+        useTerminalsStore.getState().adoptTerminals(payload.projectId, payload.terminals);
+        // A project coming back must not pull the user off whatever they are
+        // working on; only fill an empty selection.
+        if (!useProjectsStore.getState().activeProjectId) {
+          useProjectsStore.getState().setActiveProject(payload.projectId);
+        }
+      }
+    });
+    return () => { offMaximized(); offAvailable(); offDownloaded(); unsubscribeSessions(); offOwnership(); offAdopt(); };
   }, []);
 
   useEffect(() => {

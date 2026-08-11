@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer, webUtils } from 'electron';
-import type { IpcApi, TerminalStatus, ProjectTask, DirEntry, ClaudeStreamEvent, ClaudeUsageData, ClaudeSession } from '@shared/types';
+import type { IpcApi, TerminalStatus, ProjectTask, DirEntry, ClaudeStreamEvent, ClaudeUsageData, ClaudeSession, TerminalSnapshot, WindowOwnership, AdoptPayload } from '@shared/types';
 
 const api: IpcApi = {
   project: {
@@ -30,12 +30,18 @@ const api: IpcApi = {
     resize: (terminalId, cols, rows) => ipcRenderer.send('pty:resize', terminalId, cols, rows),
     kill: (terminalId) => ipcRenderer.send('pty:kill', terminalId),
     restart: (terminalId) => ipcRenderer.invoke('pty:restart', terminalId),
+    attach: (terminalId: string) => ipcRenderer.send('pty:attach', terminalId),
     pasteImage: (terminalId) => ipcRenderer.invoke('clipboard:paste-image', terminalId),
     onData: (terminalId, callback) => {
       const channel = `pty:data:${terminalId}`;
       const listener = (_event: Electron.IpcRendererEvent, data: string) => callback(data);
       ipcRenderer.on(channel, listener);
       return () => ipcRenderer.removeListener(channel, listener);
+    },
+    onReplay: (terminalId: string, callback: (data: string) => void) => {
+      const listener = (_event: Electron.IpcRendererEvent, data: string) => callback(data);
+      ipcRenderer.on(`pty:replay:${terminalId}`, listener);
+      return () => ipcRenderer.removeListener(`pty:replay:${terminalId}`, listener);
     },
     onStatus: (terminalId, callback) => {
       const channel = `pty:status:${terminalId}`;
@@ -91,6 +97,7 @@ const api: IpcApi = {
       ipcRenderer.send('claude:abort', terminalId),
     kill: (terminalId: string) =>
       ipcRenderer.send('claude:kill', terminalId),
+    attach: (terminalId: string) => ipcRenderer.send('claude:attach', terminalId),
     onEvent: (terminalId: string, callback: (event: ClaudeStreamEvent) => void) => {
       const channel = `claude:event:${terminalId}`;
       const listener = (_event: Electron.IpcRendererEvent, data: ClaudeStreamEvent) =>
@@ -105,16 +112,40 @@ const api: IpcApi = {
   },
   utils: {
     getPathForFile: (file: File) => webUtils.getPathForFile(file),
+    windowsBuild: (() => {
+      if (process.platform !== 'win32') return null;
+      // e.g. "10.0.26200" -> 26200
+      const match = /\.(\d+)$/.exec(process.getSystemVersion());
+      return match ? Number(match[1]) : null;
+    })(),
   },
   window: {
     minimize: () => ipcRenderer.send('window:minimize'),
     maximize: () => ipcRenderer.send('window:maximize'),
     close: () => ipcRenderer.send('window:close'),
-    flashIfBlurred: () => ipcRenderer.send('window:flash-if-blurred'),
     onMaximizedChange: (callback: (maximized: boolean) => void) => {
       const listener = (_event: Electron.IpcRendererEvent, maximized: boolean) => callback(maximized);
       ipcRenderer.on('window:maximized-change', listener);
       return () => ipcRenderer.removeListener('window:maximized-change', listener);
+    },
+    openProject: (projectId: string, terminals: TerminalSnapshot[]) =>
+      ipcRenderer.invoke('window:open-project', projectId, terminals),
+    transferProject: (projectId: string, targetWindowId: number, terminals: TerminalSnapshot[]) =>
+      ipcRenderer.invoke('window:transfer-project', projectId, targetWindowId, terminals),
+    claimProject: (projectId: string) => ipcRenderer.invoke('window:claim-project', projectId),
+    requestAdopt: (): Promise<AdoptPayload | null> => ipcRenderer.invoke('window:request-adopt'),
+    reportSnapshot: (projectId: string, terminals: TerminalSnapshot[]) =>
+      ipcRenderer.send('window:report-snapshot', projectId, terminals),
+    ownership: () => ipcRenderer.invoke('window:ownership'),
+    onOwnershipChanged: (callback: (state: WindowOwnership) => void) => {
+      const listener = (_event: Electron.IpcRendererEvent, state: WindowOwnership) => callback(state);
+      ipcRenderer.on('window:ownership-changed', listener);
+      return () => ipcRenderer.removeListener('window:ownership-changed', listener);
+    },
+    onAdoptAvailable: (callback: (projectId: string) => void) => {
+      const listener = (_event: Electron.IpcRendererEvent, projectId: string) => callback(projectId);
+      ipcRenderer.on('window:adopt-available', listener);
+      return () => ipcRenderer.removeListener('window:adopt-available', listener);
     },
   },
   updater: {

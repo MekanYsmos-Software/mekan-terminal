@@ -44,11 +44,17 @@ function launchProcess(entry: ClaudeEntry, resume: boolean) {
   entry.process = proc;
   entry.streamingText = '';
 
-  const { id, win } = entry;
+  const { id } = entry;
+  // Resolved per send rather than captured, so `attachWindow` can hand this
+  // session to a different window without relaunching the process.
+  const send = (payload: unknown) => {
+    if (entry.win.isDestroyed()) return;
+    entry.win.webContents.send(`claude:event:${id}`, payload);
+  };
   const rl = readline.createInterface({ input: proc.stdout! });
 
   rl.on('line', (line) => {
-    if (win.isDestroyed()) return;
+    if (entry.win.isDestroyed()) return;
     try {
       const event = JSON.parse(line);
       if (event.type === 'system' && event.subtype?.startsWith('hook')) return;
@@ -59,13 +65,13 @@ function launchProcess(entry: ClaudeEntry, resume: boolean) {
 
         if (inner.type === 'content_block_delta' && inner.delta?.type === 'text_delta') {
           entry.streamingText += inner.delta.text;
-          win.webContents.send(`claude:event:${id}`, {
+          send({
             type: 'text',
             text: entry.streamingText,
             partial: true,
           });
         } else if (inner.type === 'content_block_start' && inner.content_block?.type === 'tool_use') {
-          win.webContents.send(`claude:event:${id}`, {
+          send({
             type: 'tool_use',
             tool: inner.content_block.name,
             input: inner.content_block.input || {},
@@ -81,19 +87,19 @@ function launchProcess(entry: ClaudeEntry, resume: boolean) {
         for (const block of content) {
           if (block.type === 'text') {
             entry.streamingText = block.text;
-            win.webContents.send(`claude:event:${id}`, {
+            send({
               type: 'text',
               text: block.text,
               partial: !event.message.stop_reason,
             });
           } else if (block.type === 'tool_use') {
-            win.webContents.send(`claude:event:${id}`, {
+            send({
               type: 'tool_use',
               tool: block.name,
               input: block.input,
             });
           } else if (block.type === 'tool_result') {
-            win.webContents.send(`claude:event:${id}`, {
+            send({
               type: 'tool_result',
               tool: block.name || '',
               output: typeof block.content === 'string' ? block.content : JSON.stringify(block.content),
@@ -102,7 +108,7 @@ function launchProcess(entry: ClaudeEntry, resume: boolean) {
         }
       } else if (event.type === 'system' && event.subtype === 'init') {
         if (event.session_id) entry.sessionId = event.session_id;
-        win.webContents.send(`claude:event:${id}`, {
+        send({
           type: 'init',
           sessionId: entry.sessionId,
           tools: event.tools || [],
@@ -110,7 +116,7 @@ function launchProcess(entry: ClaudeEntry, resume: boolean) {
       } else if (event.type === 'result') {
         entry.status = 'idle';
         entry.streamingText = '';
-        win.webContents.send(`claude:event:${id}`, {
+        send({
           type: 'done',
           cost: event.total_cost_usd,
           duration: event.duration_ms,
@@ -128,7 +134,7 @@ function launchProcess(entry: ClaudeEntry, resume: boolean) {
     entry.process = null;
     if (entry.status === 'streaming') {
       entry.status = 'idle';
-      win.webContents.send(`claude:event:${id}`, {
+      send({
         type: 'done',
         cost: 0,
         duration: 0,
@@ -208,6 +214,27 @@ export function kill(id: string) {
 
 export function getSessionId(id: string): string | null {
   return instances.get(id)?.sessionId ?? null;
+}
+
+/**
+ * Point a Claude session at `win`. Unlike a PTY there is no text buffer to
+ * replay — the receiving pane rehydrates its transcript from the persisted
+ * session file — so this only re-targets future events.
+ */
+export function attachWindow(id: string, win: BrowserWindow): boolean {
+  const entry = instances.get(id);
+  if (!entry) return false;
+  if (entry.win === win) return false;
+  entry.win = win;
+  return true;
+}
+
+export function listByProject(projectId: string): string[] {
+  const ids: string[] = [];
+  for (const entry of instances.values()) {
+    if (entry.projectId === projectId) ids.push(entry.id);
+  }
+  return ids;
 }
 
 export function killAll() {

@@ -30,4 +30,10 @@ export function register() {
     if (!win) throw new Error('No window');
     return ptyManager.restart(terminalId, win);
   });
+
+  ipcMain.on('pty:attach', (event, terminalId: string) => {
+    const win = BrowserWindow.fromWebContents(event.sender);
+    if (!win) return;
+    ptyManager.attachWindow(terminalId, win);
+  });
 }

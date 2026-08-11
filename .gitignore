@@ -3,4 +3,4 @@ dist/
 release/
 .env*
 *.log
-CLAUDE.md
+.mekan/

@@ -7,6 +7,8 @@ import TerminalPane from '../TerminalPane/TerminalPane';
 import TasksPopup from '../TasksPopup/TasksPopup';
 import FilesView from '../FilesView/FilesView';
 import { useFilesStore } from '../../stores/files';
+import { useWindowsStore } from '../../stores/windows';
+import ProjectInOtherWindow from './ProjectInOtherWindow';
 import type { ShellType, TerminalInstance } from '@shared/types';
 
 const SHELL_LABELS: Record<ShellType, string> = {
@@ -48,6 +50,12 @@ export default function TerminalGrid() {
   const filesView = useFilesStore((s) => s.view);
   const setFilesView = useFilesStore((s) => s.setView);
 
+  const owners = useWindowsStore((s) => s.owners);
+  const selfWindowId = useWindowsStore((s) => s.selfWindowId);
+  const mainWindowId = useWindowsStore((s) => s.mainWindowId);
+  const owner = activeProjectId ? (owners[activeProjectId] ?? mainWindowId) : null;
+  const inOtherWindow = selfWindowId !== null && owner !== null && owner !== selfWindowId;
+
   useEffect(() => {
     loadShells();
   }, [loadShells]);
@@ -73,10 +81,18 @@ export default function TerminalGrid() {
 
   useEffect(() => {
     if (!activeProjectId || !activeProjectPath || restoringRef.current === activeProjectId) return;
+    // Only restore once ownership is known AND lands on this window. While
+    // selfWindowId is null the store has not initialised yet, and spawning for
+    // a project another window owns is the failure that cannot be undone.
+    if (selfWindowId === null || owner !== selfWindowId) return;
     if (terminals.length > 0) return;
     restoringRef.current = activeProjectId;
     restoreTerminals(activeProjectId);
-  }, [activeProjectId, activeProjectPath]);
+  }, [activeProjectId, activeProjectPath, selfWindowId, owner]);
+
+  if (activeProjectId && inOtherWindow) {
+    return <ProjectInOtherWindow projectId={activeProjectId} />;
+  }
 
   if (!activeProjectId || !activeProjectPath) {
     return (
