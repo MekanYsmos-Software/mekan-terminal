@@ -2,6 +2,7 @@ import { Terminal } from 'xterm';
 import { FitAddon } from 'xterm-addon-fit';
 import { WebLinksAddon } from 'xterm-addon-web-links';
 import { SearchAddon } from 'xterm-addon-search';
+import { WebglAddon } from 'xterm-addon-webgl';
 import { parseClaudeTitle, parseContextUsage } from '@shared/claude-title';
 import { useTerminalsStore } from './terminals';
 
@@ -52,18 +53,28 @@ const XTERM_OPTIONS = {
   },
   fontFamily: "'Cascadia Mono', 'Cascadia Code', 'Consolas', monospace",
   fontSize: 12,
-  lineHeight: 1.2,
+  // Must stay 1.0. A non-integer line height makes the device-pixel cell height
+  // fractional whenever devicePixelRatio isn't 1 (Windows display scaling of
+  // 125%/150% is the common case), so rows no longer land on pixel boundaries
+  // and the renderer leaves stale cells — the ghosting a heavy TUI like Claude
+  // Code shows on scroll and tab switches. See xterm.js issues #967 and #992.
+  lineHeight: 1.0,
   cursorBlink: true,
   cursorStyle: 'bar' as const,
   cursorWidth: 2,
   scrollback: 5000,
-  allowTransparency: true,
+  // The theme background is opaque (#09090b). Leaving transparency on forces the
+  // renderer into its non-opaque path, which does not fully clear cells and
+  // leaves ghost characters when scrolling a heavy TUI like Claude Code. It also
+  // defeats the WebGL renderer's fast opaque clear, so it must stay off.
+  allowTransparency: false,
 };
 
 interface CachedTerminal {
   term: Terminal;
   fitAddon: FitAddon;
   searchAddon: SearchAddon;
+  webgl: WebglAddon | null;
   cleanup: () => void;
 }
 
@@ -231,14 +242,44 @@ export function getOrCreateTerminal(terminalId: string, projectId: string): Cach
     removeDataListener();
     removeReplayListener();
     removeStatusListener();
-    term.dispose();
+    // The WebGL renderer's dispose can throw during teardown; swallow it so the
+    // cache and derived state are always cleared and the terminal is fully gone.
+    try {
+      term.dispose();
+    } catch { /* renderer already torn down */ }
     cache.delete(terminalId);
     busyState.delete(terminalId);
   }
 
-  const entry: CachedTerminal = { term, fitAddon, searchAddon, cleanup };
+  const entry: CachedTerminal = { term, fitAddon, searchAddon, webgl: null, cleanup };
   cache.set(terminalId, entry);
   return entry;
+}
+
+/**
+ * Attach the WebGL renderer, which repaints to a single canvas instead of the
+ * per-cell DOM the default renderer uses. The DOM renderer leaves stale tiles in
+ * Electron's compositor when the terminal element is reparented between panes on
+ * a tab switch, and ghost cells when scrolling — the "dirt" the user cleared with
+ * Ctrl+L. Must run after term.open(), so the caller invokes it once the element
+ * exists. Idempotent per terminal. On context loss (GPU reset, too many live
+ * canvases) it disposes itself and falls back to the DOM renderer rather than
+ * leaving a blank pane.
+ */
+export function enableWebgl(terminalId: string) {
+  const entry = cache.get(terminalId);
+  if (!entry || entry.webgl || !entry.term.element) return;
+  try {
+    const addon = new WebglAddon();
+    addon.onContextLoss(() => {
+      addon.dispose();
+      entry.webgl = null;
+    });
+    entry.term.loadAddon(addon);
+    entry.webgl = addon;
+  } catch {
+    // WebGL unavailable (e.g. software rendering); keep the DOM renderer.
+  }
 }
 
 export function destroyTerminal(terminalId: string) {

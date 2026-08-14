@@ -197,18 +197,22 @@ export const useTerminalsStore = create<TerminalsState>((set, get) => ({
   },
 
   removeTerminal(projectId, terminalId) {
-    destroyTerminal(terminalId);
     const terminal = (get().terminals[projectId] || []).find((t) => t.id === terminalId);
-    if (terminal?.shell === 'claude') {
-      window.mekan.claude.kill(terminalId);
-    } else {
-      window.mekan.terminal.kill(terminalId);
-    }
+    // Drop the pane from the view and kill the process first. Tearing down the
+    // xterm instance can throw (the WebGL renderer's dispose is not exception
+    // free); doing it before the removal would let that error abort the close,
+    // stranding the pane on screen so it takes a second click to shut.
     const updated = (get().terminals[projectId] || []).filter((t) => t.id !== terminalId);
     set((s) => ({
       terminals: { ...s.terminals, [projectId]: updated },
     }));
     saveLayout(projectId, updated);
+    if (terminal?.shell === 'claude') {
+      window.mekan.claude.kill(terminalId);
+    } else {
+      window.mekan.terminal.kill(terminalId);
+    }
+    destroyTerminal(terminalId);
   },
 
   async restartTerminal(projectId, terminalId) {
