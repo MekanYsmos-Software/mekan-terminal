@@ -59,6 +59,7 @@ export default function CodexTimeline({ session, renderRequest }: Props) {
             </details>
           );
         }
+        if (item.kind !== 'tool') return null;
         return (
           <details key={item.id} className="rounded-md border border-border bg-surface-1 px-3 py-2 text-xs">
             <summary className="cursor-pointer text-zinc-500">{itemStatus(item)} · {item.label}</summary>
