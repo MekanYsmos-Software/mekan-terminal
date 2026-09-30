@@ -38,8 +38,13 @@ export default function ClaudePane({ terminalId, projectId, cwd }: Props) {
   }, [terminalId]);
 
   useEffect(() => {
-    if (!userScrolled) {
-      messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+    if (userScrolled) return;
+    // Scroll the container directly rather than messagesEndRef.scrollIntoView():
+    // scrollIntoView also scrolls the overflow-hidden grid cell ancestor, which
+    // pushes the pane header out of view once the conversation overflows.
+    const container = messagesContainerRef.current;
+    if (container) {
+      container.scrollTo({ top: container.scrollHeight, behavior: 'smooth' });
     }
   }, [session?.messages, session?.currentText, userScrolled]);
 

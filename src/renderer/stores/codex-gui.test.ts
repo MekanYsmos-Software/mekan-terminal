@@ -1,6 +1,6 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { CodexGuiItem } from '@shared/codex-gui';
-import { createCodexGuiSession, groupCodexTimeline, reduceCodexGuiEvent } from './codex-gui';
+import { createCodexGuiSession, groupCodexTimeline, reduceCodexGuiEvent, sameCodexActivityNode, useCodexGuiStore } from './codex-gui';
 
 const command = (
   id: string,
@@ -18,6 +18,177 @@ const command = (
 });
 
 describe('Codex GUI reducer', () => {
+  it('hydrates replayed history atomically', () => {
+    const state = reduceCodexGuiEvent(createCodexGuiSession(), {
+      type: 'hydrate',
+      events: [
+        { type: 'thread-ready', threadId: 'thread-restored' },
+        { type: 'connection', state: 'ready' },
+        { type: 'warning', message: 'Restored notice' },
+      ],
+    } as never);
+
+    expect(state).toMatchObject({
+      threadId: 'thread-restored',
+      connection: 'ready',
+      notice: 'Restored notice',
+    });
+  });
+
+  it('stores the generated thread name for the pane header', () => {
+    const state = reduceCodexGuiEvent(createCodexGuiSession(), {
+      type: 'thread-name-updated',
+      threadId: 'thread-1',
+      title: 'Inspect image attachments',
+    });
+
+    expect(state.title).toBe('Inspect image attachments');
+  });
+
+  it('keeps app-server warnings separate from fatal connection errors', () => {
+    const state = reduceCodexGuiEvent(createCodexGuiSession(), {
+      type: 'warning',
+      message: 'A tool is still connecting',
+    });
+
+    expect(state.error).toBeNull();
+    expect(state.notice).toBe('A tool is still connecting');
+  });
+
+  it('stores dynamic controls and the active bypass permission profile', () => {
+    const state = reduceCodexGuiEvent(createCodexGuiSession(), {
+      type: 'controls-updated',
+      controls: {
+        model: 'gpt-5.6-sol', effort: 'high', permission: ':danger-full-access',
+        approvalPolicy: 'never', sandbox: 'dangerFullAccess', collaborationMode: 'default',
+        personality: null, serviceTier: null,
+        models: [{
+          id: 'gpt-5.6-sol', model: 'gpt-5.6-sol', displayName: 'GPT-5.6-Sol',
+          description: 'Flagship coding model', supportedReasoningEfforts: [
+            { reasoningEffort: 'high', description: 'Deeper' },
+          ], defaultReasoningEffort: 'high', supportsPersonality: false,
+          serviceTiers: [], defaultServiceTier: null, isDefault: true,
+        }],
+        permissions: [{ id: ':danger-full-access', description: null, allowed: true }],
+        collaborationModes: [{ name: 'Default', mode: 'default', model: null, reasoningEffort: null }],
+      },
+    } as never);
+
+    expect((state as unknown as { controls: unknown }).controls).toMatchObject({
+      model: 'gpt-5.6-sol', effort: 'high', permission: ':danger-full-access',
+    });
+  });
+
+  it('keeps optimistic image attachments with the user message', () => {
+    useCodexGuiStore.setState({ sessions: {} });
+    useCodexGuiStore.getState().ensureSession('pane-1');
+    useCodexGuiStore.getState().addOptimisticUserMessage(
+      'pane-1',
+      'client-1',
+      '',
+      [{
+        path: 'C:\\Project\\shot.png',
+        name: 'shot.png',
+        previewUrl: 'data:image/png;base64,c2hvdA==',
+      }],
+    );
+    expect(useCodexGuiStore.getState().sessions['pane-1'].items['client-1']).toMatchObject({
+      kind: 'user',
+      text: '',
+      images: [{
+        path: 'C:\\Project\\shot.png',
+        name: 'shot.png',
+        previewUrl: 'data:image/png;base64,c2hvdA==',
+      }],
+    });
+  });
+
+  it('preserves image previews when the server confirms an optimistic message', () => {
+    useCodexGuiStore.setState({ sessions: {} });
+    useCodexGuiStore.getState().ensureSession('pane-preview');
+    useCodexGuiStore.getState().addOptimisticUserMessage(
+      'pane-preview',
+      'client-preview',
+      'What is shown?',
+      [{
+        path: 'C:\\Project\\screen.png',
+        name: 'screen.png',
+        previewUrl: 'data:image/png;base64,c2NyZWVu',
+      }],
+    );
+
+    useCodexGuiStore.getState().handleEvent('pane-preview', {
+      type: 'item-upsert',
+      item: {
+        id: 'client-preview',
+        turnId: 'turn-1',
+        kind: 'user',
+        status: 'completed',
+        text: 'What is shown?',
+        images: [{ path: 'C:\\Project\\screen.png', name: 'screen.png' }],
+      },
+    });
+
+    expect(useCodexGuiStore.getState().sessions['pane-preview'].items['client-preview']).toMatchObject({
+      turnId: 'turn-1',
+      images: [{ previewUrl: 'data:image/png;base64,c2NyZWVu' }],
+    });
+  });
+
+  it('marks a rejected optimistic message as not sent without duplicating it', () => {
+    useCodexGuiStore.setState({ sessions: {} });
+    useCodexGuiStore.getState().ensureSession('pane-failed');
+    useCodexGuiStore.getState().addOptimisticUserMessage(
+      'pane-failed',
+      'client-failed',
+      'Guide the active turn',
+    );
+
+    useCodexGuiStore.getState().markOptimisticUserMessageFailed('pane-failed', 'client-failed');
+
+    const session = useCodexGuiStore.getState().sessions['pane-failed'];
+    expect(session.items['client-failed']).toMatchObject({
+      id: 'client-failed',
+      kind: 'user',
+      status: 'failed',
+    });
+    expect(session.timelineOrder).toEqual([{ kind: 'item', id: 'client-failed' }]);
+  });
+
+  it('releases retained blob previews when a pane session is removed', () => {
+    const revoke = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => undefined);
+    useCodexGuiStore.setState({ sessions: {} });
+    useCodexGuiStore.getState().ensureSession('pane-blob');
+    useCodexGuiStore.getState().addOptimisticUserMessage(
+      'pane-blob',
+      'client-blob',
+      '',
+      [{ path: 'C:\\Project\\photo.png', name: 'photo.png', previewUrl: 'blob:photo-preview' }],
+    );
+
+    useCodexGuiStore.getState().removeSession('pane-blob');
+
+    expect(revoke).toHaveBeenCalledWith('blob:photo-preview');
+    revoke.mockRestore();
+  });
+
+  it('releases stale blob previews before hydrating restored history', () => {
+    const revoke = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => undefined);
+    useCodexGuiStore.setState({ sessions: {} });
+    useCodexGuiStore.getState().ensureSession('pane-hydrate');
+    useCodexGuiStore.getState().addOptimisticUserMessage(
+      'pane-hydrate',
+      'client-hydrate',
+      '',
+      [{ path: 'C:\\Project\\photo.png', name: 'photo.png', previewUrl: 'blob:hydrate-preview' }],
+    );
+
+    useCodexGuiStore.getState().handleEvent('pane-hydrate', { type: 'hydrate', events: [] });
+
+    expect(revoke).toHaveBeenCalledWith('blob:hydrate-preview');
+    revoke.mockRestore();
+  });
+
   it('accumulates deltas then trusts the completed item', () => {
     let state = createCodexGuiSession();
     state = reduceCodexGuiEvent(state, {
@@ -57,6 +228,57 @@ describe('Codex GUI reducer', () => {
       type: 'connection', state: 'disconnected', message: 'Server exited',
     });
     expect(state).toMatchObject({ connection: 'disconnected', error: 'Server exited' });
+  });
+});
+
+describe('Codex GUI reducer memoization contract', () => {
+  it('keeps the reference of items a delta does not touch', () => {
+    let state = reduceCodexGuiEvent(createCodexGuiSession(), {
+      type: 'item-upsert',
+      item: { id: 'a', turnId: 'turn-1', kind: 'assistant', status: 'completed', text: 'Done', phase: null },
+    });
+    const before = state.items['a'];
+
+    state = reduceCodexGuiEvent(state, {
+      type: 'agent-text-delta', turnId: 'turn-1', itemId: 'b', delta: 'streaming',
+    });
+
+    // React.memo skips rows whose item prop is reference-equal, so an untouched
+    // item must never be re-created by a delta aimed at another item.
+    expect(state.items['a']).toBe(before);
+  });
+});
+
+describe('Codex GUI activity node memoization', () => {
+  const activity = (item: CodexGuiItem) => {
+    const [node] = groupCodexTimeline([{ kind: 'item', item }]);
+    if (node.kind !== 'command-group' && node.kind !== 'file-group') {
+      throw new Error('expected an activity group');
+    }
+    return node;
+  };
+
+  it('reports no change when every grouped item reference is identical', () => {
+    const item = command('1');
+    expect(sameCodexActivityNode(activity(item), activity(item))).toBe(true);
+  });
+
+  it('reports a change when a grouped item was replaced', () => {
+    expect(sameCodexActivityNode(activity(command('1')), activity(command('1')))).toBe(false);
+  });
+
+  it('reports a change when the group gained or lost an item', () => {
+    const shared = command('1');
+    const [one] = groupCodexTimeline([{ kind: 'item', item: shared }]);
+    const [two] = groupCodexTimeline([
+      { kind: 'item', item: shared },
+      { kind: 'item', item: command('2') },
+    ]);
+    if ((one.kind !== 'command-group' && one.kind !== 'file-group')
+      || (two.kind !== 'command-group' && two.kind !== 'file-group')) {
+      throw new Error('expected activity groups');
+    }
+    expect(sameCodexActivityNode(one, two)).toBe(false);
   });
 });
 

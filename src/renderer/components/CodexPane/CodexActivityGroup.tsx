@@ -1,5 +1,6 @@
-import { useState } from 'react';
+import { memo, useEffect, useRef, useState } from 'react';
 import type { CodexTimelineNode } from '../../stores/codex-gui';
+import { sameCodexActivityNode } from '../../stores/codex-gui';
 
 type ActivityGroup = Extract<CodexTimelineNode, { kind: 'command-group' | 'file-group' }>;
 
@@ -24,9 +25,63 @@ function statusClass(status: ActivityGroup['items'][number]['status']): string {
   return 'text-green-400';
 }
 
-export default function CodexActivityGroup({ node }: Props) {
-  const [expanded, setExpanded] = useState(false);
-  const [expandedRows, setExpandedRows] = useState<Set<string>>(() => new Set());
+function diffLineKind(line: string): 'addition' | 'deletion' | 'hunk' | 'metadata' | 'context' {
+  if (line.startsWith('@@')) return 'hunk';
+  if (/^(?:diff --git|index |--- |\+\+\+ |old mode |new mode |deleted file mode |new file mode |similarity index |dissimilarity index |rename (?:from|to) |copy (?:from|to) |Binary files |GIT binary patch)/.test(line)) {
+    return 'metadata';
+  }
+  if (line.startsWith('+')) return 'addition';
+  if (line.startsWith('-')) return 'deletion';
+  return 'context';
+}
+
+function diffLineClass(kind: ReturnType<typeof diffLineKind>): string {
+  if (kind === 'addition') return 'bg-green-500/10 text-green-300';
+  if (kind === 'deletion') return 'bg-red-500/10 text-red-300';
+  if (kind === 'hunk') return 'bg-cyan-500/10 text-cyan-300';
+  if (kind === 'metadata') return 'text-zinc-500';
+  return 'text-zinc-400';
+}
+
+function ColorizedDiff({ diff }: { diff: string }) {
+  return (
+    <pre className="overflow-x-auto whitespace-pre rounded bg-black/20 py-1 font-mono text-xxs">
+      {diff.split('\n').map((line, index) => {
+        const kind = diffLineKind(line);
+        return (
+          <span
+            key={`${index}-${line}`}
+            data-diff-line={kind}
+            className={`block min-h-[1lh] px-2 ${diffLineClass(kind)}`}
+          >
+            {line || ' '}
+          </span>
+        );
+      })}
+    </pre>
+  );
+}
+
+function CodexActivityGroup({ node }: Props) {
+  const fileGroup = node.kind === 'file-group';
+  const [expanded, setExpanded] = useState(fileGroup);
+  const [expandedRows, setExpandedRows] = useState<Set<string>>(
+    () => new Set(fileGroup ? node.items.map((item) => item.id) : []),
+  );
+  const seenItemIds = useRef(new Set(node.items.map((item) => item.id)));
+  const singleCommand = node.kind === 'command-group'
+    && node.items.length === 1
+    && node.items[0].kind === 'command'
+    ? node.items[0].command.trim()
+    : '';
+
+  useEffect(() => {
+    if (!fileGroup) return;
+    const newIds = node.items.map((item) => item.id).filter((id) => !seenItemIds.current.has(id));
+    if (newIds.length === 0) return;
+    for (const id of newIds) seenItemIds.current.add(id);
+    setExpandedRows((current) => new Set([...current, ...newIds]));
+  }, [fileGroup, node.items]);
 
   function toggleRow(id: string) {
     setExpandedRows((current) => {
@@ -48,7 +103,14 @@ export default function CodexActivityGroup({ node }: Props) {
           node.failed ? 'text-red-300' : 'text-zinc-400'
         }`}
       >
-        <span>{node.failed ? `Warning: ${node.label}` : node.label}</span>
+        <span className="flex min-w-0 items-center gap-1">
+          <span className="shrink-0">{node.failed ? `Warning: ${node.label}` : node.label}</span>
+          {singleCommand && (
+            <span title={singleCommand} className="truncate font-mono text-zinc-500">
+              · {singleCommand}
+            </span>
+          )}
+        </span>
         <span aria-hidden="true">{expanded ? '⌄' : '›'}</span>
       </button>
 
@@ -96,9 +158,7 @@ export default function CodexActivityGroup({ node }: Props) {
                           <span className="break-all font-mono text-zinc-500">{change.path}</span>
                         </div>
                         {change.diff && (
-                          <pre className="max-h-60 overflow-auto whitespace-pre-wrap break-words text-xxs text-zinc-400">
-                            {change.diff}
-                          </pre>
+                          <ColorizedDiff diff={change.diff} />
                         )}
                       </div>
                     ))}
@@ -112,3 +172,5 @@ export default function CodexActivityGroup({ node }: Props) {
     </div>
   );
 }
+
+export default memo(CodexActivityGroup, (prev, next) => sameCodexActivityNode(prev.node, next.node));

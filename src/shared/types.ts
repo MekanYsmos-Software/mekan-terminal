@@ -1,3 +1,12 @@
+import type {
+  CodexGuiAction,
+  CodexGuiEvent,
+  CodexGuiImageAttachment,
+  CodexGuiResponse,
+  CodexGuiSettingsPatch,
+  CodexGuiStatus,
+} from './codex-gui';
+
 export interface ProjectGroup {
   id: string;
   name: string;
@@ -19,7 +28,11 @@ export interface Project {
 }
 
 export type TerminalStatus = 'running' | 'exited';
-export type ShellType = 'pwsh' | 'cmd' | 'wsl' | 'claude';
+export type ShellType = 'pwsh' | 'cmd' | 'wsl' | 'claude' | 'codex' | 'codex-gui';
+
+export function isRichChatShell(shell: ShellType | undefined): boolean {
+  return shell === 'claude' || shell === 'codex-gui';
+}
 
 export interface TerminalInstance {
   id: string;
@@ -39,6 +52,9 @@ export interface TerminalInstance {
   claudeTitle?: string;
   claudeStatus?: ClaudeStatus;
   claudeSessionId?: string;
+  codexTitle?: string;
+  codexStatus?: CodexStatus;
+  codexSessionId?: string;
 }
 
 export interface TerminalConfig {
@@ -82,10 +98,10 @@ export interface AdoptPayload {
   terminals: TerminalSnapshot[];
 }
 
-/** Tab label: a user-typed name always wins over Claude's session title. */
-export function terminalDisplayName(t: TerminalInstance): string {
+/** Tab label: a user-typed name always wins over agent session titles. */
+export function terminalDisplayName(t: TerminalInstance, liveAgentTitle?: string | null): string {
   if (t.nameSource === 'user') return t.name;
-  return t.claudeTitle ?? t.name;
+  return liveAgentTitle ?? t.claudeTitle ?? t.codexTitle ?? t.name;
 }
 
 export interface ClaudeMessage {
@@ -189,6 +205,16 @@ export type PasteResult =
   | { kind: 'image'; text: string }
   | null;
 
+/** Streamed from the native speech-to-text helper to the renderer. */
+export type SpeechEvent =
+  | { type: 'result'; text: string }
+  | { type: 'hypothesis'; text: string }
+  | { type: 'listening' }
+  /** No audio ever reached the recognizer — usually antivirus mic blocking. */
+  | { type: 'no-audio' }
+  | { type: 'error'; message: string }
+  | { type: 'stopped' };
+
 export interface IpcApi {
   project: {
     list(): Promise<Project[]>;
@@ -237,6 +263,23 @@ export interface IpcApi {
   };
   claudeSessions: {
     onUpdate(callback: (sessions: ClaudeSession[]) => void): () => void;
+  };
+  codexSessions: {
+    onUpdate(callback: (sessions: CodexSession[]) => void): () => void;
+  };
+  codexGui: {
+    spawn(projectId: string, cwd: string): Promise<string>;
+    send(paneId: string, text: string, clientMessageId: string, images: CodexGuiImageAttachment[]): Promise<void>;
+    pasteImage(paneId: string): Promise<CodexGuiImageAttachment | null>;
+    updateSettings(paneId: string, patch: CodexGuiSettingsPatch): Promise<void>;
+    runAction(paneId: string, action: CodexGuiAction): Promise<void>;
+    status(paneId: string): Promise<CodexGuiStatus>;
+    interrupt(paneId: string): Promise<void>;
+    respond(paneId: string, response: CodexGuiResponse): Promise<void>;
+    restart(paneId: string): Promise<void>;
+    kill(paneId: string): void;
+    attach(paneId: string): Promise<boolean>;
+    onEvent(paneId: string, callback: (event: CodexGuiEvent) => void): () => void;
   };
   layout: {
     load(projectId: string): Promise<ProjectLayout | null>;
@@ -291,9 +334,32 @@ export interface IpcApi {
   claudeUsage: {
     fetch(): Promise<ClaudeUsageData | null>;
   };
+  speech: {
+    /** Spawns the native recognizer. Resolves false if the helper is missing. */
+    start(): Promise<boolean>;
+    stop(): void;
+    onEvent(callback: (event: SpeechEvent) => void): () => void;
+  };
 }
 
 export type ClaudeStatus = 'idle' | 'busy' | 'waiting' | 'shell';
+
+export type CodexStatus = 'idle' | 'active' | 'waiting-on-approval' | 'waiting-on-user' | 'error';
+
+export type CodexThreadStatus =
+  | { type: 'notLoaded' }
+  | { type: 'idle' }
+  | { type: 'systemError' }
+  | { type: 'active'; activeFlags: Array<'waitingOnApproval' | 'waitingOnUserInput'> };
+
+export interface CodexSession {
+  threadId: string;
+  sessionId: string;
+  cwd: string;
+  status: CodexStatus;
+  title: string | null;
+  updatedAt: number;
+}
 
 export interface ClaudeSession {
   sessionId: string;

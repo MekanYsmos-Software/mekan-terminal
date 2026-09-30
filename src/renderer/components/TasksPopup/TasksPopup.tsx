@@ -217,7 +217,7 @@ function TaskRow({
   const soon = isDueSoon(task.dueDate, task.status);
 
   return (
-    <div className="flex items-center gap-2 px-2 py-1.5 rounded-md hover:bg-surface-3 group transition-colors">
+    <div className="flex items-start gap-2 px-2 py-1.5 rounded-md hover:bg-surface-3 group transition-colors">
       <button
         onClick={onCycleStatus}
         className={`w-3.5 h-3.5 rounded-full flex-shrink-0 border-2 transition-all ${
@@ -230,7 +230,7 @@ function TaskRow({
         title={`${STATUS_LABELS[task.status]} → ${STATUS_LABELS[NEXT_STATUS[task.status]]}`}
       />
       <div className="flex-1 min-w-0">
-        <div className={`text-xs truncate ${task.status === 'done' ? 'text-zinc-600 line-through' : 'text-zinc-300'}`}>
+        <div className={`text-xs break-words ${task.status === 'done' ? 'text-zinc-600 line-through' : 'text-zinc-300'}`}>
           {task.title}
         </div>
       </div>

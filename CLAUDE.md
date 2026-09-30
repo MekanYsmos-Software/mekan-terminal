@@ -24,7 +24,27 @@ src/
     assets/       # Static assets
   shared/
     types.ts      # Shared TypeScript interfaces
+  native/
+    SttHelper.cs  # Native WinRT speech-to-text helper (compiled to bin/stt-helper.exe)
+scripts/
+  build-helper.mjs  # Compiles SttHelper.cs with csc (no .NET SDK needed)
 ```
+
+## Voice Input
+
+The "Voice" toolbar button dictates speech into the focused terminal. It uses
+the **native Windows WinRT speech recognizer** (`Windows.Media.SpeechRecognition`,
+pt-BR, on-device) via a small C# helper — the Web Speech API fails in Electron
+(no Google key → `network`) and PowerShell can't drive WinRT (STA deadlock).
+
+- `src/native/SttHelper.cs` is compiled by `scripts/build-helper.mjs` (run as
+  `build:helper`) using the .NET Framework `csc.exe` + Windows SDK winmd. Output
+  is `bin/stt-helper.exe`, bundled via `extraResources` in electron-builder.
+- Main spawns it (`src/main/ipc/speech.ts`), streams recognized phrases over the
+  `speech:event` IPC channel; the renderer injects them into the focused pane.
+- Requires the Windows "Online speech recognition" privacy toggle **and** the mic
+  allowed for the app in any antivirus (Kaspersky's webcam/mic protection blocks
+  it silently — the UI surfaces this as "Mic blocked").
 
 ## Commands
 

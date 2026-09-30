@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import type {
   CodexGuiEvent,
+  CodexGuiImageAttachment,
   CodexGuiItem,
   CodexGuiSessionState,
   CodexGuiStoredRequest,
@@ -22,23 +23,46 @@ export function createCodexGuiSession(): CodexGuiSessionState {
   return {
     connection: 'starting',
     threadId: null,
+    title: null,
     activeTurnId: null,
     timelineOrder: [],
     items: {},
     requests: {},
+    controls: null,
     error: null,
+    notice: null,
   };
 }
 
 function upsertItem(state: CodexGuiSessionState, item: CodexGuiItem): CodexGuiSessionState {
   const isNew = !state.items[item.id];
+  const existing = state.items[item.id];
+  const nextItem = existing?.kind === 'user' && item.kind === 'user'
+    ? {
+        ...item,
+        images: item.images.map((image) => ({
+          ...image,
+          previewUrl: image.previewUrl
+            ?? existing.images.find((candidate) => candidate.path === image.path)?.previewUrl,
+        })),
+      }
+    : item;
   return {
     ...state,
     timelineOrder: isNew
       ? [...state.timelineOrder, { kind: 'item', id: item.id }]
       : state.timelineOrder,
-    items: { ...state.items, [item.id]: item },
+    items: { ...state.items, [item.id]: nextItem },
   };
+}
+
+function releaseBlobPreviews(session: CodexGuiSessionState): void {
+  for (const item of Object.values(session.items)) {
+    if (item.kind !== 'user') continue;
+    for (const image of item.images) {
+      if (image.previewUrl?.startsWith('blob:')) URL.revokeObjectURL(image.previewUrl);
+    }
+  }
 }
 
 function provisionalAssistant(
@@ -66,6 +90,8 @@ export function reduceCodexGuiEvent(
   event: CodexGuiEvent,
 ): CodexGuiSessionState {
   switch (event.type) {
+    case 'hydrate':
+      return event.events.reduce(reduceCodexGuiEvent, createCodexGuiSession());
     case 'reset':
       return createCodexGuiSession();
     case 'connection':
@@ -73,9 +99,12 @@ export function reduceCodexGuiEvent(
         ...state,
         connection: event.state,
         error: event.state === 'disconnected' ? event.message ?? 'Codex GUI disconnected.' : null,
+        notice: null,
       };
     case 'thread-ready':
       return { ...state, threadId: event.threadId };
+    case 'thread-name-updated':
+      return { ...state, title: event.title };
     case 'turn-started':
       return { ...state, activeTurnId: event.turnId, connection: 'running', error: null };
     case 'turn-completed':
@@ -153,8 +182,10 @@ export function reduceCodexGuiEvent(
         },
       };
     }
+    case 'controls-updated':
+      return { ...state, controls: event.controls };
     case 'warning':
-      return { ...state, error: event.message };
+      return { ...state, notice: event.message };
   }
 }
 
@@ -178,6 +209,22 @@ function fileGroup(items: FileChangeItem[]): Extract<CodexTimelineNode, { kind: 
     ? count === 1 ? 'Changing file' : `Changing ${count} files`
     : count === 1 ? 'Changed file' : `Changed ${count} files`;
   return { kind: 'file-group', label, failed: items.some(isFailed), items };
+}
+
+/**
+ * Equality check for `React.memo` on an activity group. `groupCodexTimeline`
+ * builds a fresh node object every render, so a plain shallow compare never
+ * matches; comparing the grouped items by reference does, because the reducer
+ * only replaces the item a delta touches. The label and failed flag derive from
+ * the items, so identical item references imply an identical rendered group.
+ */
+export function sameCodexActivityNode(
+  prev: Extract<CodexTimelineNode, { kind: 'command-group' | 'file-group' }>,
+  next: Extract<CodexTimelineNode, { kind: 'command-group' | 'file-group' }>,
+): boolean {
+  return prev.kind === next.kind
+    && prev.items.length === next.items.length
+    && prev.items.every((item, index) => item === next.items[index]);
 }
 
 export function groupCodexTimeline(source: CodexTimelineSourceNode[]): CodexTimelineNode[] {
@@ -213,7 +260,8 @@ export function groupCodexTimeline(source: CodexTimelineSourceNode[]): CodexTime
 interface CodexGuiStore {
   sessions: Record<string, CodexGuiSessionState>;
   ensureSession(paneId: string): void;
-  addOptimisticUserMessage(paneId: string, id: string, text: string): void;
+  addOptimisticUserMessage(paneId: string, id: string, text: string, images?: CodexGuiImageAttachment[]): void;
+  markOptimisticUserMessageFailed(paneId: string, id: string): void;
   handleEvent(paneId: string, event: CodexGuiEvent): void;
   removeSession(paneId: string): void;
 }
@@ -225,7 +273,7 @@ export const useCodexGuiStore = create<CodexGuiStore>((set) => ({
       ? state
       : { sessions: { ...state.sessions, [paneId]: createCodexGuiSession() } });
   },
-  addOptimisticUserMessage(paneId, id, text) {
+  addOptimisticUserMessage(paneId, id, text, images = []) {
     set((state) => {
       const session = state.sessions[paneId] ?? createCodexGuiSession();
       const item: CodexGuiItem = {
@@ -234,21 +282,40 @@ export const useCodexGuiStore = create<CodexGuiStore>((set) => ({
         kind: 'user',
         status: 'completed',
         text,
+        images,
       };
       return { sessions: { ...state.sessions, [paneId]: upsertItem(session, item) } };
     });
   },
+  markOptimisticUserMessageFailed(paneId, id) {
+    set((state) => {
+      const session = state.sessions[paneId];
+      const item = session?.items[id];
+      if (!session || item?.kind !== 'user') return state;
+      return {
+        sessions: {
+          ...state.sessions,
+          [paneId]: upsertItem(session, { ...item, status: 'failed' }),
+        },
+      };
+    });
+  },
   handleEvent(paneId, event) {
-    set((state) => ({
-      sessions: {
-        ...state.sessions,
-        [paneId]: reduceCodexGuiEvent(state.sessions[paneId] ?? createCodexGuiSession(), event),
-      },
-    }));
+    set((state) => {
+      const current = state.sessions[paneId] ?? createCodexGuiSession();
+      if (event.type === 'reset' || event.type === 'hydrate') releaseBlobPreviews(current);
+      return {
+        sessions: {
+          ...state.sessions,
+          [paneId]: reduceCodexGuiEvent(current, event),
+        },
+      };
+    });
   },
   removeSession(paneId) {
     set((state) => {
       if (!state.sessions[paneId]) return state;
+      releaseBlobPreviews(state.sessions[paneId]);
       const sessions = { ...state.sessions };
       delete sessions[paneId];
       return { sessions };

@@ -1,5 +1,6 @@
 import { contextBridge, ipcRenderer, webUtils } from 'electron';
-import type { IpcApi, TerminalStatus, ProjectTask, DirEntry, ClaudeStreamEvent, ClaudeUsageData, ClaudeSession, TerminalSnapshot, WindowOwnership, AdoptPayload } from '@shared/types';
+import type { IpcApi, TerminalStatus, ProjectTask, DirEntry, ClaudeStreamEvent, ClaudeUsageData, ClaudeSession, CodexSession, TerminalSnapshot, WindowOwnership, AdoptPayload, SpeechEvent } from '@shared/types';
+import type { CodexGuiEvent, CodexGuiResponse } from '@shared/codex-gui';
 
 const api: IpcApi = {
   project: {
@@ -57,6 +58,35 @@ const api: IpcApi = {
         callback(sessions);
       ipcRenderer.on('claude-sessions:update', listener);
       return () => ipcRenderer.removeListener('claude-sessions:update', listener);
+    },
+  },
+  codexSessions: {
+    onUpdate: (callback: (sessions: CodexSession[]) => void) => {
+      const listener = (_event: Electron.IpcRendererEvent, sessions: CodexSession[]) =>
+        callback(sessions);
+      ipcRenderer.on('codex-sessions:update', listener);
+      return () => ipcRenderer.removeListener('codex-sessions:update', listener);
+    },
+  },
+  codexGui: {
+    spawn: (projectId, cwd) => ipcRenderer.invoke('codex-gui:spawn', projectId, cwd),
+    send: (paneId, text, clientMessageId, images) =>
+      ipcRenderer.invoke('codex-gui:send', paneId, text, clientMessageId, images),
+    pasteImage: (paneId) => ipcRenderer.invoke('codex-gui:paste-image', paneId),
+    updateSettings: (paneId, patch) => ipcRenderer.invoke('codex-gui:update-settings', paneId, patch),
+    runAction: (paneId, action) => ipcRenderer.invoke('codex-gui:run-action', paneId, action),
+    status: (paneId) => ipcRenderer.invoke('codex-gui:status', paneId),
+    interrupt: (paneId) => ipcRenderer.invoke('codex-gui:interrupt', paneId),
+    respond: (paneId, response: CodexGuiResponse) =>
+      ipcRenderer.invoke('codex-gui:respond', paneId, response),
+    restart: (paneId) => ipcRenderer.invoke('codex-gui:restart', paneId),
+    kill: (paneId) => ipcRenderer.send('codex-gui:kill', paneId),
+    attach: (paneId) => ipcRenderer.invoke('codex-gui:attach', paneId),
+    onEvent: (paneId, callback: (event: CodexGuiEvent) => void) => {
+      const channel = `codex-gui:event:${paneId}`;
+      const listener = (_event: Electron.IpcRendererEvent, data: CodexGuiEvent) => callback(data);
+      ipcRenderer.on(channel, listener);
+      return () => ipcRenderer.removeListener(channel, listener);
     },
   },
   git: {
@@ -163,6 +193,15 @@ const api: IpcApi = {
   },
   claudeUsage: {
     fetch: (): Promise<ClaudeUsageData | null> => ipcRenderer.invoke('claude-usage:fetch'),
+  },
+  speech: {
+    start: (): Promise<boolean> => ipcRenderer.invoke('speech:start'),
+    stop: () => ipcRenderer.send('speech:stop'),
+    onEvent: (callback: (event: SpeechEvent) => void) => {
+      const listener = (_event: Electron.IpcRendererEvent, data: SpeechEvent) => callback(data);
+      ipcRenderer.on('speech:event', listener);
+      return () => ipcRenderer.removeListener('speech:event', listener);
+    },
   },
 };
 

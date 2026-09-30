@@ -1,9 +1,11 @@
 import { create } from 'zustand';
-import type { TerminalInstance, ShellType, TerminalConfig, ClaudeSession, TerminalSnapshot } from '@shared/types';
+import type { TerminalInstance, ShellType, TerminalConfig, ClaudeSession, CodexSession, TerminalSnapshot } from '@shared/types';
 import { correlateSessions, type CorrelationTarget } from '@shared/claude-correlate';
 import { toSnapshot, fromSnapshot } from '@shared/terminal-snapshot';
+import { canonicalPath } from '@shared/path-normalize';
 import { useProjectsStore } from './projects';
 import { destroyTerminal } from './terminal-monitor';
+import { useCodexGuiStore } from './codex-gui';
 
 const EMPTY: TerminalInstance[] = [];
 
@@ -38,7 +40,7 @@ function saveLayout(projectId: string, terminals: TerminalInstance[]) {
   window.mekan.window.reportSnapshot(projectId, terminals.map(toSnapshot));
 }
 
-const AUTO_NAME_RE = /^(PS|WSL|CMD|Claude|Server) \d+$/;
+const AUTO_NAME_RE = /^(PS|WSL|CMD|Claude|Codex|Codex GUI|Server) \d+$/;
 
 /**
  * Layouts saved before this feature have no nameSource. A name matching the
@@ -86,6 +88,8 @@ interface TerminalsState {
   setClaudeContext(projectId: string, terminalId: string, percent: number): void;
   setClaudeTitle(projectId: string, terminalId: string, title: string): void;
   applyClaudeSessions(sessions: ClaudeSession[]): void;
+  setCodexTitle(projectId: string, terminalId: string, title: string): void;
+  applyCodexSessions(sessions: CodexSession[]): void;
   clearNotification(projectId: string): void;
   getTerminals(projectId: string): TerminalInstance[];
   getServerTerminal(projectId: string): TerminalInstance | undefined;
@@ -100,8 +104,10 @@ export const useTerminalsStore = create<TerminalsState>((set, get) => ({
 
   async loadShells() {
     const shells = await window.mekan.terminal.getAvailableShells();
-    // Only offer PowerShell and WSL in the terminal picker.
-    set({ availableShells: shells.filter((s) => s === 'pwsh' || s === 'wsl') });
+    // Claude uses its chat pane; project terminals offer shell-like sessions.
+    set({ availableShells: shells.filter((s) =>
+      s === 'pwsh' || s === 'wsl' || s === 'codex' || s === 'codex-gui'
+    ) });
   },
 
   async loadSavedCounts(projectIds) {
@@ -126,10 +132,22 @@ export const useTerminalsStore = create<TerminalsState>((set, get) => ({
     let id: string;
     if (shell === 'claude') {
       id = await window.mekan.claude.spawn(projectId, cwd);
+    } else if (shell === 'codex-gui') {
+      id = await window.mekan.codexGui.spawn(projectId, cwd);
     } else {
       id = await window.mekan.terminal.spawn(projectId, cwd, shell);
     }
-    const shellLabel = shell === 'pwsh' ? 'PS' : shell === 'wsl' ? 'WSL' : shell === 'claude' ? 'Claude' : 'CMD';
+    const shellLabel = shell === 'pwsh'
+      ? 'PS'
+      : shell === 'wsl'
+        ? 'WSL'
+        : shell === 'claude'
+          ? 'Claude'
+          : shell === 'codex'
+            ? 'Codex'
+            : shell === 'codex-gui'
+              ? 'Codex GUI'
+              : 'CMD';
     let name: string;
     if (isServer && serverName) {
       name = serverName;
@@ -209,6 +227,9 @@ export const useTerminalsStore = create<TerminalsState>((set, get) => ({
     saveLayout(projectId, updated);
     if (terminal?.shell === 'claude') {
       window.mekan.claude.kill(terminalId);
+    } else if (terminal?.shell === 'codex-gui') {
+      window.mekan.codexGui.kill(terminalId);
+      useCodexGuiStore.getState().removeSession(terminalId);
     } else {
       window.mekan.terminal.kill(terminalId);
     }
@@ -269,6 +290,7 @@ export const useTerminalsStore = create<TerminalsState>((set, get) => ({
     // the receiving window adopts the same live processes.
     for (const t of get().terminals[projectId] || EMPTY) {
       destroyTerminal(t.id);
+      if (t.shell === 'codex-gui') useCodexGuiStore.getState().removeSession(t.id);
     }
     set((s) => {
       const { [projectId]: _, ...rest } = s.terminals;
@@ -349,6 +371,19 @@ export const useTerminalsStore = create<TerminalsState>((set, get) => ({
     }));
   },
 
+  setCodexTitle(projectId, terminalId, title) {
+    const current = get().terminals[projectId] || [];
+    if (!current.some((t) => t.id === terminalId && t.codexTitle !== title)) return;
+    set((s) => ({
+      terminals: {
+        ...s.terminals,
+        [projectId]: current.map((t) =>
+          t.id === terminalId ? { ...t, codexTitle: title } : t
+        ),
+      },
+    }));
+  },
+
   applyClaudeSessions(sessions) {
     const all = get().terminals;
     // Correlate against every terminal at once, not per project: two projects
@@ -356,6 +391,14 @@ export const useTerminalsStore = create<TerminalsState>((set, get) => ({
     // claiming it, which would mirror one conversation onto both tabs.
     const everyTerminal = Object.values(all).flat();
     const matches = correlateSessions(sessions, everyTerminal as CorrelationTarget[]);
+
+    // cwds that still have a live interactive Claude session. A terminal can
+    // lose its match either because Claude actually exited or merely because a
+    // same-cwd sibling made the correlation ambiguous; this set tells the two
+    // apart so we only discard the OSC title in the first case.
+    const liveCwds = new Set(
+      sessions.filter((s) => s.kind === 'interactive').map((s) => canonicalPath(s.cwd)),
+    );
 
     const next: Record<string, TerminalInstance[]> = {};
     const finished: Array<{ projectId: string; terminalId: string }> = [];
@@ -368,7 +411,9 @@ export const useTerminalsStore = create<TerminalsState>((set, get) => ({
         seen.add(t.id);
         const session = matches[t.id];
         const claudeStatus = session?.status;
-        const busy = claudeStatus === 'busy' || claudeStatus === 'shell';
+        // `shell` means the turn is over but a background shell (e.g. a dev
+        // server) is still running — Claude is idle at its prompt, not working.
+        const busy = claudeStatus === 'busy';
         const waiting = claudeStatus === 'waiting';
         if (
           t.claudeStatus === claudeStatus &&
@@ -392,14 +437,20 @@ export const useTerminalsStore = create<TerminalsState>((set, get) => ({
 
         changed = true;
         if (!claudeStatus) {
-          // The session is gone. Drop everything derived from it — leaving
+          // The match is gone. Always drop the session-derived flags — leaving
           // busy set would strand the tab, since the byte heuristic only ever
-          // clears a flag it set itself, and the title must revert to `name`.
+          // clears a flag it set itself. But the title comes from the terminal's
+          // own OSC stream, not the session scan, so only discard it when Claude
+          // has truly left this cwd. Clearing it on a merely ambiguous poll both
+          // shows the wrong tab name and, because an ambiguous cwd needs the
+          // title to disambiguate, permanently blocks re-correlation until the
+          // next OSC emission that may never come.
+          const claudeStillHere = liveCwds.has(canonicalPath(t.cwd));
           return {
             ...t,
             claudeStatus: undefined,
             claudeSessionId: undefined,
-            claudeTitle: undefined,
+            claudeTitle: claudeStillHere ? t.claudeTitle : undefined,
             busy: false,
             waiting: false,
           };
@@ -419,6 +470,90 @@ export const useTerminalsStore = create<TerminalsState>((set, get) => ({
     // busy → not busy is what the notification dot reacts to; Claude-driven
     // transitions bypass setBusy, so notify explicitly.
     for (const { projectId } of finished) notifyBusyFinished(projectId, set);
+  },
+
+  applyCodexSessions(sessions) {
+    const all = get().terminals;
+    const next: Record<string, TerminalInstance[]> = {};
+    const sessionsByCwd = new Map<string, CodexSession[]>();
+    let changed = false;
+
+    for (const session of sessions) {
+      const key = canonicalPath(session.cwd);
+      const current = sessionsByCwd.get(key) ?? [];
+      current.push(session);
+      sessionsByCwd.set(key, current);
+    }
+
+    for (const values of sessionsByCwd.values()) {
+      values.sort((a, b) => b.updatedAt - a.updatedAt);
+    }
+
+    for (const [projectId, terminals] of Object.entries(all)) {
+      const updated = terminals.map((t) => {
+        if (t.shell !== 'codex') return t;
+        const candidates = sessionsByCwd.get(canonicalPath(t.cwd)) ?? [];
+        const titled = t.codexTitle
+          ? candidates.find((s) => s.title === t.codexTitle)
+          : undefined;
+        const current = t.codexSessionId
+          ? candidates.find((s) => s.sessionId === t.codexSessionId || s.threadId === t.codexSessionId)
+          : undefined;
+        const session = titled ?? current ?? (candidates.length === 1 ? candidates[0] : undefined);
+
+        if (!session) {
+          if (!t.codexStatus && !t.codexSessionId) return t;
+          changed = true;
+          return {
+            ...t,
+            codexStatus: undefined,
+            codexSessionId: undefined,
+            busy: false,
+            waiting: false,
+          };
+        }
+
+        const busy = session.status === 'active';
+        const waiting =
+          session.status === 'waiting-on-approval' ||
+          session.status === 'waiting-on-user' ||
+          session.status === 'error';
+        const title = session.title || t.codexTitle;
+        if (
+          t.codexStatus === session.status &&
+          t.codexSessionId === session.sessionId &&
+          t.codexTitle === title &&
+          t.busy === busy &&
+          t.waiting === waiting
+        ) {
+          return t;
+        }
+
+        changed = true;
+        return {
+          ...t,
+          codexStatus: session.status,
+          codexSessionId: session.sessionId,
+          codexTitle: title,
+          busy,
+          waiting,
+        };
+      });
+      next[projectId] = updated;
+    }
+
+    if (!changed) return;
+    set({ terminals: next });
+
+    for (const [projectId, terminals] of Object.entries(all)) {
+      const updated = next[projectId] || EMPTY;
+      for (const before of terminals) {
+        if (before.shell !== 'codex' || !before.busy || before.isServer) continue;
+        const after = updated.find((t) => t.id === before.id);
+        if (after && !after.busy) notifyBusyFinished(projectId, set);
+      }
+    }
+
   },
 
   clearNotification(projectId) {

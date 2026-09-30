@@ -12,6 +12,9 @@ directories:
 files:
   - dist/**/*
   - resources/**/*
+extraResources:
+  - from: bin/stt-helper.exe
+    to: stt-helper.exe
 win:
   sign: false
   target:

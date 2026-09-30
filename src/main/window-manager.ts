@@ -3,6 +3,7 @@ import path from 'path';
 import { createWindowRegistry, type WindowRegistry } from './window-registry';
 import * as ptyManager from './pty-manager';
 import * as claudeManager from './claude-manager';
+import * as codexGuiManager from './codex-gui-manager';
 import type { AdoptPayload, TerminalSnapshot, WindowOwnership } from '@shared/types';
 
 const registry = createWindowRegistry();
@@ -75,6 +76,7 @@ function baseOptions(): Electron.BrowserWindowConstructorOptions {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
       nodeIntegration: false,
+      sandbox: false,
     },
   };
 }
@@ -82,6 +84,15 @@ function baseOptions(): Electron.BrowserWindowConstructorOptions {
 function wireCommonEvents(win: BrowserWindow) {
   win.on('maximize', () => win.webContents.send('window:maximized-change', true));
   win.on('unmaximize', () => win.webContents.send('window:maximized-change', false));
+  win.webContents.on('did-fail-load', (_event, errorCode, errorDescription, validatedURL) => {
+    console.error('[window] did-fail-load', { windowId: win.id, errorCode, errorDescription, validatedURL });
+  });
+  win.webContents.on('render-process-gone', (_event, details) => {
+    console.error('[window] render-process-gone', { windowId: win.id, details });
+  });
+  win.webContents.on('console-message', (_event, level, message, line, sourceId) => {
+    console.log('[renderer]', { windowId: win.id, level, message, line, sourceId });
+  });
 }
 
 export function createMainWindow(): BrowserWindow {
@@ -204,5 +215,8 @@ export function attachProjectTerminals(projectId: string, win: BrowserWindow) {
   }
   for (const id of claudeManager.listByProject(projectId)) {
     claudeManager.attachWindow(id, win);
+  }
+  for (const id of codexGuiManager.listByProject(projectId)) {
+    codexGuiManager.reassignWindow(id, win);
   }
 }

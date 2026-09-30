@@ -4,6 +4,8 @@ import { useProjectsStore } from './stores/projects';
 import { useTerminalsStore } from './stores/terminals';
 import { useWindowsStore } from './stores/windows';
 
+const WINDOW_TITLE = 'Mekan Terminal';
+
 interface Props {
   projectId: string;
 }
@@ -49,7 +51,14 @@ export default function ProjectWindowApp({ projectId }: Props) {
     const offSessions = window.mekan.claudeSessions.onUpdate((sessions) => {
       useTerminalsStore.getState().applyClaudeSessions(sessions);
     });
-    return () => { offAdopt(); offMaximized(); offOwnership(); offSessions(); };
+    const offCodexSessions = window.mekan.codexSessions.onUpdate((sessions) => {
+      useTerminalsStore.getState().applyCodexSessions(sessions);
+    });
+    return () => { offAdopt(); offMaximized(); offOwnership(); offSessions(); offCodexSessions(); };
+  }, []);
+
+  useEffect(() => {
+    document.title = WINDOW_TITLE;
   }, []);
 
   return (
@@ -67,7 +76,7 @@ export default function ProjectWindowApp({ projectId }: Props) {
             </div>
           )}
           <span className="text-xs font-semibold text-zinc-400 tracking-wide truncate">
-            {project?.name ?? 'Project'}
+            {WINDOW_TITLE}
           </span>
         </div>
         <div className="titlebar-no-drag flex items-center h-full">
@@ -88,9 +97,19 @@ export default function ProjectWindowApp({ projectId }: Props) {
           <button
             onClick={() => window.mekan.window.maximize()}
             className="w-11 h-10 flex items-center justify-center text-zinc-500 hover:text-zinc-200 hover:bg-white/5 transition-colors cursor-default outline-none"
-            title="Maximize"
+            title={maximized ? 'Restore Down' : 'Maximize'}
+            aria-label={maximized ? 'Restore Down' : 'Maximize'}
           >
-            <svg width="10" height="10" viewBox="0 0 10 10" fill="none"><rect x="0.5" y="0.5" width="9" height="9" rx="1" stroke="currentColor" strokeWidth="1" /></svg>
+            <svg width="10" height="10" viewBox="0 0 10 10" fill="none">
+              {maximized ? (
+                <>
+                  <path d="M2.5 2.5V0.5H9.5V7.5H7.5" stroke="currentColor" strokeWidth="1" />
+                  <rect x="0.5" y="2.5" width="7" height="7" rx="1" stroke="currentColor" strokeWidth="1" />
+                </>
+              ) : (
+                <rect x="0.5" y="0.5" width="9" height="9" rx="1" stroke="currentColor" strokeWidth="1" />
+              )}
+            </svg>
           </button>
           <button
             onClick={() => window.mekan.window.close()}

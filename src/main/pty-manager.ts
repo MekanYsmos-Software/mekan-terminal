@@ -98,12 +98,33 @@ export function findClaude(): string | null {
   return null;
 }
 
+export function findCodex(): string | null {
+  if (shellPaths['codex']) return shellPaths['codex'];
+  try {
+    const result = execSync('where.exe codex', { encoding: 'utf-8', timeout: 5000 }).trim();
+    const cmdPath = result.split('\n').find((l) => l.trim().endsWith('.cmd'))?.trim();
+    const exePath = result.split('\n').find((l) => l.trim().endsWith('.exe'))?.trim();
+    const binPath = result.split('\n').find((l) => l.trim())?.trim();
+    const resolved = cmdPath || exePath || binPath;
+    if (resolved && fs.existsSync(resolved)) {
+      shellPaths['codex'] = resolved;
+      return resolved;
+    }
+  } catch {}
+  shellPaths['codex'] = '';
+  return null;
+}
+
 export function getAvailableShells(): ShellType[] {
   const shells: ShellType[] = [];
   if (findPwsh()) shells.push('pwsh');
   shells.push('cmd');
   if (hasWsl()) shells.push('wsl');
   if (findClaude()) shells.push('claude');
+  if (findCodex()) {
+    shells.push('codex');
+    shells.push('codex-gui');
+  }
   return shells;
 }
 
@@ -137,6 +158,16 @@ function resolveShell(shellType: ShellType): { exe: string; args: string[] } {
       if (!c) return { exe: 'cmd.exe', args: [] };
       return { exe: c, args: [] };
     }
+    case 'codex': {
+      const c = findCodex();
+      if (!c) return { exe: 'cmd.exe', args: [] };
+      if (c.toLowerCase().endsWith('.cmd')) {
+        return { exe: 'cmd.exe', args: ['/d', '/s', '/c', `"${c}"`] };
+      }
+      return { exe: c, args: [] };
+    }
+    case 'codex-gui':
+      throw new Error('Codex GUI does not use a PTY');
     case 'wsl':
       return { exe: 'wsl.exe', args: [] };
     case 'cmd':

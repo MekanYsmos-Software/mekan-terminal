@@ -1,10 +1,22 @@
 import { useEffect, useRef, useState } from 'react';
-import { terminalDisplayName } from '@shared/types';
+import { isRichChatShell, terminalDisplayName } from '@shared/types';
 import { useTerminal } from './useTerminal';
 import { useTerminalsStore } from '../../stores/terminals';
 import { useGitStore } from '../../stores/git';
+import { useSpeechStore } from '../../stores/speech';
+import { useCodexGuiStore } from '../../stores/codex-gui';
 import { pasteToTerminal } from '../../stores/terminal-monitor';
 import ClaudePane from '../ClaudePane/ClaudePane';
+import CodexPane from '../CodexPane/CodexPane';
+import VoiceButton from '../VoiceButton/VoiceButton';
+
+const COMMAND_SHORTCUTS = [
+  { label: '/ship', cmd: '/ship', title: '/ship (review, commit, push, PR)' },
+  { label: 'clear', cmd: '/clear', title: '/clear (Claude Code)' },
+  { label: 'compact', cmd: '/compact', title: '/compact (Claude Code)' },
+  { label: 'claude', cmd: 'claude' },
+  { label: 'claude !', cmd: 'claude --dangerously-skip-permissions', title: 'Claude (skip permissions)' },
+];
 
 interface Props {
   terminalId: string;
@@ -15,23 +27,38 @@ interface Props {
   totalCount?: number;
 }
 
+export function shouldShowTerminalPaneActions(
+  hovered: boolean,
+  editing: boolean,
+  richChatPane: boolean,
+  totalCount?: number,
+): boolean {
+  return !editing && (hovered || (richChatPane && (totalCount ?? 0) > 1));
+}
+
 export default function TerminalPane({ terminalId, projectId, cwd, hideHeader, index, totalCount }: Props) {
   const [hovered, setHovered] = useState(false);
   const [editing, setEditing] = useState(false);
   const [searching, setSearching] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
+  const [showCommandsMenu, setShowCommandsMenu] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
   const paneRef = useRef<HTMLDivElement>(null);
+  const commandsMenuRef = useRef<HTMLDivElement>(null);
   const removeTerminal = useTerminalsStore((s) => s.removeTerminal);
   const restartTerminal = useTerminalsStore((s) => s.restartTerminal);
   const renameTerminal = useTerminalsStore((s) => s.renameTerminal);
   const reorderTerminals = useTerminalsStore((s) => s.reorderTerminals);
   const terminal = useTerminalsStore((s) => (s.terminals[projectId] ?? []).find((t) => t.id === terminalId));
+  const codexGuiTitle = useCodexGuiStore((s) => s.sessions[terminalId]?.title ?? null);
   const [editName, setEditName] = useState(terminal?.name ?? '');
   const status = terminal?.status ?? 'running';
   const busy = terminal?.busy ?? false;
   const waiting = terminal?.waiting ?? false;
+  const voiceRecording = useSpeechStore((s) => s.recordingTerminalId === terminalId);
+  const richChatPane = isRichChatShell(terminal?.shell);
+  const showPaneActions = shouldShowTerminalPaneActions(hovered, editing, richChatPane, totalCount);
 
   const worktrees = useGitStore((s) => s.worktrees);
   const branches = useGitStore((s) => s.branches);
@@ -48,10 +75,11 @@ export default function TerminalPane({ terminalId, projectId, cwd, hideHeader, i
 
   const { containerRef, searchNext, searchPrev, searchClear } = useTerminal({ terminalId, projectId });
   const [dropHighlight, setDropHighlight] = useState(false);
+  const compactCommands = (totalCount ?? 0) > 4;
 
   useEffect(() => {
     const el = paneRef.current;
-    if (!el) return;
+    if (!el || richChatPane) return;
 
     function onDragEnter(e: DragEvent) {
       e.preventDefault();
@@ -112,9 +140,10 @@ export default function TerminalPane({ terminalId, projectId, cwd, hideHeader, i
       el.removeEventListener('dragleave', onDragLeave, true);
       el.removeEventListener('drop', onDrop, true);
     };
-  }, [terminalId, projectId]);
+  }, [terminalId, projectId, richChatPane]);
 
   useEffect(() => {
+    if (richChatPane) return;
     function handleKeyDown(e: KeyboardEvent) {
       if (e.ctrlKey && e.key === 'f') {
         e.preventDefault();
@@ -125,7 +154,28 @@ export default function TerminalPane({ terminalId, projectId, cwd, hideHeader, i
     const el = paneRef.current;
     if (el) el.addEventListener('keydown', handleKeyDown);
     return () => { if (el) el.removeEventListener('keydown', handleKeyDown); };
-  }, []);
+  }, [richChatPane]);
+
+  useEffect(() => {
+    if (!showCommandsMenu) return;
+
+    function handleClickOutside(e: MouseEvent) {
+      if (commandsMenuRef.current && !commandsMenuRef.current.contains(e.target as Node)) {
+        setShowCommandsMenu(false);
+      }
+    }
+
+    function handleEscape(e: KeyboardEvent) {
+      if (e.key === 'Escape') setShowCommandsMenu(false);
+    }
+
+    document.addEventListener('mousedown', handleClickOutside);
+    document.addEventListener('keydown', handleEscape);
+    return () => {
+      document.removeEventListener('mousedown', handleClickOutside);
+      document.removeEventListener('keydown', handleEscape);
+    };
+  }, [showCommandsMenu]);
 
   function closeSearch() {
     setSearching(false);
@@ -144,6 +194,7 @@ export default function TerminalPane({ terminalId, projectId, cwd, hideHeader, i
   function sendCommand(cmd: string) {
     if (status === 'running') {
       window.mekan.terminal.write(terminalId, cmd + '\r');
+      setShowCommandsMenu(false);
     }
   }
 
@@ -198,11 +249,11 @@ export default function TerminalPane({ terminalId, projectId, cwd, hideHeader, i
           />
         ) : (
           <span
-            className="text-xs text-zinc-500 font-medium truncate cursor-pointer hover:text-zinc-300 transition-colors"
+            className="min-w-0 text-xs text-zinc-500 font-medium truncate cursor-pointer hover:text-zinc-300 transition-colors"
             onClick={(e) => { e.stopPropagation(); startRename(); }}
             title="Click to rename"
           >
-            {terminal ? terminalDisplayName(terminal) : 'Terminal'}
+            {terminal ? terminalDisplayName(terminal, codexGuiTitle) : 'Terminal'}
           </span>
         )}
         {terminalBranch && (
@@ -220,27 +271,54 @@ export default function TerminalPane({ terminalId, projectId, cwd, hideHeader, i
           <span className="text-xs text-zinc-700 bg-surface-3 px-1.5 py-0.5 rounded font-mono flex-shrink-0" title={cwd}>WT</span>
         )}
         <div className="flex-1 min-w-0" />
-        {hovered && !editing && status === 'running' && terminal?.shell !== 'claude' && (
-          <div className="flex items-center gap-1 animate-fade-in mr-1">
-            {[
-              { label: '/ship', cmd: '/ship', title: '/ship (review, commit, push, PR)' },
-              { label: 'clear', cmd: '/clear', title: '/clear (Claude Code)' },
-              { label: 'compact', cmd: '/compact', title: '/compact (Claude Code)' },
-              { label: 'claude', cmd: 'claude' },
-              { label: 'claude !', cmd: 'claude --dangerously-skip-permissions', title: 'Claude (skip permissions)' },
-            ].map((shortcut) => (
-              <button
-                key={shortcut.label}
-                onClick={() => sendCommand(shortcut.cmd)}
-                className="text-xs px-1.5 py-0.5 rounded bg-surface-3 text-zinc-500 hover:text-white hover:bg-accent/20 transition-all font-medium"
-                title={shortcut.title ?? shortcut.cmd}
-              >
-                {shortcut.label}
-              </button>
-            ))}
+        {hovered && !editing && status === 'running' && !richChatPane && (
+          <div className="relative animate-fade-in mr-1" ref={commandsMenuRef}>
+            {compactCommands ? (
+              <>
+                <button
+                  onClick={() => setShowCommandsMenu((open) => !open)}
+                  className="text-xs px-1.5 py-0.5 rounded bg-surface-3 text-zinc-500 hover:text-white hover:bg-accent/20 transition-all font-medium"
+                  title="Commands"
+                >
+                  cmds
+                </button>
+                {showCommandsMenu && (
+                  <div className="absolute top-full right-0 mt-1 z-50 bg-surface-2 border border-border-hover rounded-lg shadow-panel py-1 min-w-[132px]">
+                    {COMMAND_SHORTCUTS.map((shortcut) => (
+                      <button
+                        key={shortcut.label}
+                        onClick={() => sendCommand(shortcut.cmd)}
+                        className="w-full text-left px-3 py-1.5 text-xs text-zinc-400 hover:text-white hover:bg-surface-3 transition-colors font-medium"
+                        title={shortcut.title ?? shortcut.cmd}
+                      >
+                        {shortcut.label}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </>
+            ) : (
+              <div className="flex items-center gap-1">
+                {COMMAND_SHORTCUTS.map((shortcut) => (
+                  <button
+                    key={shortcut.label}
+                    onClick={() => sendCommand(shortcut.cmd)}
+                    className="text-xs px-1.5 py-0.5 rounded bg-surface-3 text-zinc-500 hover:text-white hover:bg-accent/20 transition-all font-medium"
+                    title={shortcut.title ?? shortcut.cmd}
+                  >
+                    {shortcut.label}
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
         )}
-        {hovered && !editing && (
+        {(hovered || voiceRecording) && !editing && status === 'running' && !richChatPane && (
+          <div className="flex items-center animate-fade-in mr-0.5">
+            <VoiceButton terminalId={terminalId} />
+          </div>
+        )}
+        {showPaneActions && (
           <div className="flex items-center gap-0.5 animate-fade-in">
             {totalCount != null && totalCount > 1 && index != null && (
               <>
@@ -264,7 +342,7 @@ export default function TerminalPane({ terminalId, projectId, cwd, hideHeader, i
                 )}
               </>
             )}
-            {status === 'exited' && (
+            {status === 'exited' && !richChatPane && (
               <button onClick={handleRestart} className="w-5 h-5 flex items-center justify-center rounded text-zinc-600 hover:text-white hover:bg-surface-3 transition-all" title="Restart">
                 <svg width="12" height="12" viewBox="0 0 16 16" fill="none"><path d="M2 8a6 6 0 0110.89-3.48M14 8a6 6 0 01-10.89 3.48" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round"/><path d="M14 2v4h-4M2 14v-4h4" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"/></svg>
               </button>
@@ -277,7 +355,7 @@ export default function TerminalPane({ terminalId, projectId, cwd, hideHeader, i
       </div>}
 
       {/* Search bar */}
-      {searching && (
+      {searching && !richChatPane && (
         <div className="flex items-center h-8 px-3 bg-surface-2 border-b border-border gap-2 flex-shrink-0 animate-fade-in">
           <svg width="12" height="12" viewBox="0 0 16 16" fill="none" className="text-zinc-600 flex-shrink-0">
             <circle cx="7" cy="7" r="4.5" stroke="currentColor" strokeWidth="1.5"/>
@@ -308,6 +386,8 @@ export default function TerminalPane({ terminalId, projectId, cwd, hideHeader, i
 
       {terminal?.shell === 'claude' ? (
         <ClaudePane terminalId={terminalId} projectId={projectId} cwd={cwd} />
+      ) : terminal?.shell === 'codex-gui' ? (
+        <CodexPane paneId={terminalId} />
       ) : (
         <div
           ref={containerRef}

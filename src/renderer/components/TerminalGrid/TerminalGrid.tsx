@@ -16,14 +16,61 @@ const SHELL_LABELS: Record<ShellType, string> = {
   cmd: 'CMD',
   wsl: 'WSL',
   claude: 'Claude Code',
+  codex: 'Codex',
+  'codex-gui': 'Codex GUI',
 };
 
 const EMPTY_TERMINALS: TerminalInstance[] = [];
 const EMPTY_TASKS: import('@shared/types').ProjectTask[] = [];
 
-function splitRows(count: number): [number, number] {
-  if (count <= 2) return [count, 0];
-  return [Math.ceil(count / 2), Math.floor(count / 2)];
+// A layout is a tree of flex containers. A number is a leaf that renders the
+// terminal at that index; a node splits its area into `row` (side by side) or
+// `col` (stacked) children.
+type LayoutNode = number | { dir: 'row' | 'col'; children: LayoutNode[] };
+
+function buildLayout(count: number): LayoutNode {
+  switch (count) {
+    case 1:
+      return 0;
+    case 2:
+      return { dir: 'row', children: [0, 1] };
+    case 3:
+      // 1 pane full-height on the left, 2 stacked on the right.
+      return { dir: 'row', children: [0, { dir: 'col', children: [1, 2] }] };
+    case 4:
+      // 2x2.
+      return {
+        dir: 'row',
+        children: [
+          { dir: 'col', children: [0, 1] },
+          { dir: 'col', children: [2, 3] },
+        ],
+      };
+    case 5:
+      // 1 pane full-height on the left, a 2x2 grid on the right.
+      return {
+        dir: 'row',
+        children: [
+          0,
+          {
+            dir: 'col',
+            children: [
+              { dir: 'row', children: [1, 2] },
+              { dir: 'row', children: [3, 4] },
+            ],
+          },
+        ],
+      };
+    default:
+      // 6: two rows of three.
+      return {
+        dir: 'col',
+        children: [
+          { dir: 'row', children: [0, 1, 2] },
+          { dir: 'row', children: [3, 4, 5] },
+        ],
+      };
+  }
 }
 
 export default function TerminalGrid() {
@@ -38,6 +85,7 @@ export default function TerminalGrid() {
   const worktrees = useGitStore((s) => s.worktrees);
   const refreshWorktrees = useGitStore((s) => s.refreshWorktrees);
   const terminals = useMemo(() => allProjectTerminals.filter((t) => !t.isServer), [allProjectTerminals]);
+  const launchShells = useMemo(() => availableShells.filter((shell) => shell !== 'codex' && shell !== 'codex-gui'), [availableShells]);
 
   const [showNewMenu, setShowNewMenu] = useState(false);
   const [showTasks, setShowTasks] = useState(false);
@@ -137,7 +185,7 @@ export default function TerminalGrid() {
             </button>
             {showNewMenu && (
               <div className="absolute top-full left-0 mt-1.5 z-50 bg-surface-2 border border-border-hover rounded-lg shadow-panel py-1.5 min-w-[200px] animate-fade-in">
-                {availableShells.map((shell) => (
+                {launchShells.map((shell) => (
                   <button
                     key={shell}
                     className="w-full text-left px-3 py-1.5 text-xs text-zinc-300 hover:bg-surface-3 hover:text-white transition-colors"
@@ -154,7 +202,7 @@ export default function TerminalGrid() {
                       <div key={wt.path} className="px-3 py-1.5">
                         <div className="text-xxs text-zinc-400 mb-1 font-medium">{wt.branch || 'detached'}</div>
                         <div className="flex gap-1">
-                          {availableShells.map((shell) => (
+                          {launchShells.map((shell) => (
                             <button
                               key={shell}
                               className="text-xxs text-zinc-500 hover:text-white px-2 py-0.5 rounded-md bg-surface-3 hover:bg-accent transition-all duration-200"
@@ -225,7 +273,7 @@ export default function TerminalGrid() {
             </div>
             <div className="text-sm text-zinc-600 mb-4">No terminals open</div>
             <div className="flex items-center justify-center gap-2">
-              {availableShells.map((shell) => (
+              {launchShells.map((shell) => (
                 <button
                   key={shell}
                   onClick={() => handleNewTerminal(shell)}
@@ -239,31 +287,26 @@ export default function TerminalGrid() {
           </div>
         </div>
       ) : (
-        <div className="flex-1 min-h-0 min-w-0 flex flex-col gap-[1px] bg-border">
+        <div className="flex-1 min-h-0 min-w-0 flex gap-1.5 bg-surface-0 p-1.5">
           {(() => {
-            const [topCount, bottomCount] = splitRows(terminals.length);
-            const topRow = terminals.slice(0, topCount);
-            const bottomRow = terminals.slice(topCount, topCount + bottomCount);
-            return (
-              <>
-                <div className="flex-1 min-h-0 flex gap-[1px]">
-                  {topRow.map((t, i) => (
-                    <div key={t.id} className="flex-1 bg-surface-0 min-h-0 min-w-0">
-                      <TerminalPane terminalId={t.id} projectId={activeProjectId} cwd={t.cwd} index={i} totalCount={terminals.length} />
-                    </div>
-                  ))}
-                </div>
-                {bottomRow.length > 0 && (
-                  <div className="flex-1 min-h-0 flex gap-[1px]">
-                    {bottomRow.map((t, i) => (
-                      <div key={t.id} className="flex-1 bg-surface-0 min-h-0 min-w-0">
-                        <TerminalPane terminalId={t.id} projectId={activeProjectId} cwd={t.cwd} index={topCount + i} totalCount={terminals.length} />
-                      </div>
-                    ))}
+            const total = terminals.length;
+            const renderNode = (node: LayoutNode, key: string): JSX.Element | null => {
+              if (typeof node === 'number') {
+                const t = terminals[node];
+                if (!t) return null;
+                return (
+                  <div key={t.id} className="flex-1 bg-[#0d0d11] min-h-0 min-w-0 rounded-lg overflow-hidden border border-border">
+                    <TerminalPane terminalId={t.id} projectId={activeProjectId} cwd={t.cwd} index={node} totalCount={total} />
                   </div>
-                )}
-              </>
-            );
+                );
+              }
+              return (
+                <div key={key} className={`flex-1 min-h-0 min-w-0 flex gap-1.5 ${node.dir === 'col' ? 'flex-col' : ''}`}>
+                  {node.children.map((child, i) => renderNode(child, `${key}-${i}`))}
+                </div>
+              );
+            };
+            return renderNode(buildLayout(total), 'root');
           })()}
         </div>
       )}

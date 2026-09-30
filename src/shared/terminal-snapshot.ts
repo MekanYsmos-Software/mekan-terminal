@@ -2,7 +2,7 @@ import type { TerminalInstance, TerminalSnapshot } from './types';
 
 /**
  * Reduce a live terminal to what another window needs to display it. Derived
- * state (busy/waiting, Claude status and title) is deliberately dropped: the
+ * state (busy/waiting, agent status and title) is deliberately dropped: the
  * receiving window recomputes it from its own session scan and output
  * heuristics, and carrying a stale value across would strand the tab.
  */

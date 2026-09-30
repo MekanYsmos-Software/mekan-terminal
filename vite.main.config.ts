@@ -9,6 +9,7 @@ export default defineConfig({
     rollupOptions: {
       input: {
         index: path.resolve(__dirname, 'src/main/index.ts'),
+        'app-main': path.resolve(__dirname, 'src/main/app-main.ts'),
         preload: path.resolve(__dirname, 'src/main/preload.ts'),
       },
       output: {

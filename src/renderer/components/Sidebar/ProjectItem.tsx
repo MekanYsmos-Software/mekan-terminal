@@ -289,16 +289,18 @@ export default function ProjectItem({ project, active, notified, groups, onClick
             <div className="w-2.5 h-2.5 rounded-full bg-green-500 shadow-[0_0_4px_rgba(34,197,94,0.4)]" />
           </span>
         )}
-        {projectTasks.length > 0 && (
+      </div>
+      {projectTasks.length > 0 && (
+        <div className="w-full flex justify-end mt-0.5">
           <span className="flex items-center gap-1" title={`${pendingTasks} pending, ${doneTasks} done`}>
-            <span className="text-xxs font-mono text-zinc-500">{doneTasks}/{projectTasks.length}</span>
+            <span className="text-xxs font-mono text-zinc-500">{pendingTasks}</span>
             <svg width="9" height="9" viewBox="0 0 16 16" fill="none" className={pendingTasks > 0 ? 'text-amber-500' : 'text-green-500'}>
               <rect x="1" y="2" width="14" height="12" rx="2" stroke="currentColor" strokeWidth="1.5"/>
               <path d="M4 6h8M4 9h5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round"/>
             </svg>
           </span>
-        )}
-      </div>
+        </div>
+      )}
       {project.serverCommand && !editingServer && !editingGitUser && (
         <div className="w-full flex flex-wrap gap-1 mt-1 pt-1 border-t border-white/5">
           {serverTerminals.length === 0 && (

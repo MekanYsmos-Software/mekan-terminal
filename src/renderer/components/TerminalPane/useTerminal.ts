@@ -1,6 +1,7 @@
 import { useEffect, useRef, useCallback } from 'react';
 import 'xterm/css/xterm.css';
 import { getOrCreateTerminal, enableWebgl } from '../../stores/terminal-monitor';
+import { syncTerminalViewport } from './terminal-viewport';
 
 interface UseTerminalOptions {
   terminalId: string;
@@ -27,6 +28,7 @@ export function useTerminal({ terminalId, projectId }: UseTerminalOptions) {
 
     const cached = getOrCreateTerminal(terminalId, projectId);
     const { term, fitAddon } = cached;
+    const reattaching = Boolean(term.element);
 
     if (term.element) {
       if (term.element.parentElement !== container) {
@@ -40,13 +42,13 @@ export function useTerminal({ terminalId, projectId }: UseTerminalOptions) {
     attachedRef.current = true;
 
     // Now that the element exists, upgrade to the WebGL renderer (idempotent).
-    enableWebgl(terminalId);
+    enableWebgl(terminalId, projectId);
 
     requestAnimationFrame(() => {
       try {
         fitAddon.fit();
         window.mekan.terminal.resize(terminalId, term.cols, term.rows);
-        term.scrollToBottom();
+        if (reattaching) syncTerminalViewport(term);
         // Force a full repaint of the viewport. When a pane is reattached at the
         // same size, fit() is a no-op and nothing else redraws, so the moved
         // element would keep whatever the compositor last painted (the "dirt").
